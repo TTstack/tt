@@ -2,6 +2,7 @@ package ctl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/TTstack/tt/internal/capability"
 	"slices"
@@ -234,6 +235,8 @@ func (s *Server) mutateVolume(ctx context.Context, id, method, suffix string, bo
 	}
 	if method == "PATCH" {
 		update := body.(model.VolumeUpdate)
+		var charged *model.Volume
+		var chargedDelta uint32
 		if update.SizeMiB != nil && *update.SizeMiB > known.SizeMiB {
 			_, err = withDB(s, func(db *DB) (model.Unit, error) {
 				current, e := db.GetVolume(ctx, id)
@@ -243,10 +246,11 @@ func (s *Server) mutateVolume(ctx context.Context, id, method, suffix string, bo
 				if current == nil {
 					return model.Unit{}, fmt.Errorf("volume catalog missing")
 				}
-				previous := current.ReservedMiB()
+				previous := *current
+				reserved := current.ReservedMiB()
 				current.SizeMiB = *update.SizeMiB
 				current.PendingSizeMiB = *update.SizeMiB
-				delta := model.SatSub(current.ReservedMiB(), previous)
+				delta := model.SatSub(current.ReservedMiB(), reserved)
 				h, e := db.GetHost(ctx, current.HostID)
 				if e != nil {
 					return model.Unit{}, e
@@ -257,12 +261,17 @@ func (s *Server) mutateVolume(ctx context.Context, id, method, suffix string, bo
 				current.State = "growing"
 				current.Phase = "growing"
 				h.Resource.DiskUsed = model.SatAdd(h.Resource.DiskUsed, delta)
-				return model.Unit{}, db.transaction(ctx, "volume growth admission", func(tx *DB) error {
+				if e = db.transaction(ctx, "volume growth admission", func(tx *DB) error {
 					if e := tx.PutVolume(ctx, current); e != nil {
 						return e
 					}
 					return tx.PutHost(ctx, h)
-				})
+				}); e != nil {
+					return model.Unit{}, e
+				}
+				charged = &previous
+				chargedDelta = delta
+				return model.Unit{}, nil
 			})
 			if err != nil {
 				return model.Volume{}, internal(err)
@@ -270,6 +279,12 @@ func (s *Server) mutateVolume(ctx context.Context, id, method, suffix string, bo
 		}
 		observed, err := diskCall[model.Volume](ctx, client, host, method, "/api/volumes/"+id, body)
 		if err != nil {
+			var boundary *api.BoundaryError
+			if charged != nil && errors.As(err, &boundary) && (boundary.Class == "terminal" || boundary.Class == "state") {
+				if releaseErr := s.restoreManagedRoot(ctx, charged, chargedDelta); releaseErr != nil {
+					return model.Volume{}, internal(releaseErr)
+				}
+			}
 			return model.Volume{}, internal(err)
 		}
 		_, err = withDB(s, func(db *DB) (model.Unit, error) { return model.Unit{}, db.PutVolume(ctx, &observed) })
