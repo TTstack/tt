@@ -82,11 +82,30 @@ func (s *Server) resizeVM(ctx context.Context, id string, target model.VmResourc
 	if target.Disk < vm.Options.RequestedDisk || disk < vm.Disk {
 		return nil, apiError(400, "disk shrinking is not supported")
 	}
+	var root *model.Volume
+	if vm.Options.RootManaged {
+		if vm.Options.RootVolumeID == "" {
+			return nil, diskAPIError("state", "root_detached", "attach a root volume before resizing")
+		}
+		root, err = withDB(s, func(db *DB) (*model.Volume, error) { return db.GetVolume(ctx, vm.Options.RootVolumeID) })
+		if err != nil {
+			return nil, internal(err)
+		}
+		if root == nil || root.HostID != vm.HostID {
+			return nil, diskAPIError("terminal", "not_found", "root volume does not exist")
+		}
+		if target.Disk < root.SizeMiB {
+			return nil, apiError(400, "disk shrinking is not supported")
+		}
+	}
 	previous := *vm
 	previousDisk := vm.ReservedDisk()
 	vm.PendingResources = &target
 	message := "resource update pending; retry the recorded target if interrupted"
 	vm.Error = &message
+	var charged *model.Volume
+	var chargedDelta uint32
+	reservedGrowth := false
 	if _, err := withDB(s, func(db *DB) (model.Unit, error) {
 		// Re-check capacity under the database lock so a concurrently planned
 		// environment cannot slip through between the check and the intent.
@@ -97,7 +116,51 @@ func (s *Server) resizeVM(ctx context.Context, id string, target model.VmResourc
 		if fresh == nil {
 			return model.Unit{}, apiError(409, "the workspace host was removed")
 		}
-		if !fresh.Resource.CanFit(target.CPU, vm.Engine.MemoryReservation(target.Mem), model.SatSub(disk, previousDisk)) {
+		diskCharge := model.SatSub(disk, previousDisk)
+		if root != nil {
+			current, err := db.GetVolume(ctx, root.ID)
+			if err != nil {
+				return model.Unit{}, err
+			}
+			if current == nil || current.HostID != vm.HostID || target.Disk < current.SizeMiB {
+				return model.Unit{}, apiError(409, "root volume changed; inspect it before retrying")
+			}
+			root = current
+			next := *current
+			next.SizeMiB = target.Disk
+			diskCharge = model.SatSub(next.ReservedMiB(), current.ReservedMiB())
+			if diskCharge > 0 || current.State == "growing" || current.PendingSizeMiB != 0 {
+				prior := *current
+				next.PendingSizeMiB = target.Disk
+				next.State = "growing"
+				next.Phase = "growing"
+				next.Revision++
+				if err := db.transaction(ctx, "managed root resize", func(tx *DB) error {
+					if !fresh.Resource.CanFit(target.CPU, vm.Engine.MemoryReservation(target.Mem), diskCharge) {
+						return apiError(409, "insufficient resources on the workspace host")
+					}
+					fresh.Resource.DiskUsed = model.SatAdd(fresh.Resource.DiskUsed, diskCharge)
+					if err := tx.PutVolume(ctx, &next); err != nil {
+						return err
+					}
+					if err := tx.PutVM(ctx, vm); err != nil {
+						return err
+					}
+					fresh.Resource.DiskUsed = model.SatAdd(model.SatSub(fresh.Resource.DiskUsed, previousDisk), vm.ReservedDisk())
+					return tx.PutHost(ctx, fresh)
+				}); err != nil {
+					return model.Unit{}, err
+				}
+				reservedGrowth = true
+				if diskCharge > 0 {
+					charged = &prior
+					chargedDelta = diskCharge
+				}
+				s.revision.Add(1)
+				return model.Unit{}, nil
+			}
+		}
+		if !fresh.Resource.CanFit(target.CPU, vm.Engine.MemoryReservation(target.Mem), diskCharge) {
 			return model.Unit{}, apiError(409, "insufficient resources on the workspace host")
 		}
 		if err := db.PutVMObservation(ctx, vm, previousDisk); err != nil {
@@ -113,6 +176,17 @@ func (s *Server) resizeVM(ctx context.Context, id string, target model.VmResourc
 		return nil, internal(err)
 	}
 	result, apiErr := s.sendResize(ctx, client, *host, *vm, previous, target, disk)
+	if reservedGrowth {
+		if apiErr == nil {
+			if err := s.publishManagedRoot(ctx, root, target.Disk); err != nil {
+				return nil, internal(err)
+			}
+		} else if charged != nil && previous.PendingResources == nil && definitiveResizeRefusal(apiErr) {
+			if err := s.restoreManagedRoot(ctx, charged, chargedDelta); err != nil {
+				return nil, internal(err)
+			}
+		}
+	}
 	reader, err = s.clientFactory(5 * time.Second)
 	if err != nil {
 		return nil, internal(err)
@@ -131,22 +205,25 @@ func (s *Server) sendResize(ctx context.Context, client *agentClient, host model
 		return nil, apiError(502, "invalid agent response: "+err.Error())
 	}
 	if !successful(status) || !reply.OK {
-		if previous.PendingResources == nil && (status == 400 || status == 409) {
+		refusal := apiError(502, "resource update failed")
+		if reply.Failure != nil {
+			refusal = internal(reply.Failure)
+		} else {
+			if status >= 400 && status < 500 {
+				refusal.Status = status
+			}
+			if reply.Error != nil {
+				refusal.Message = *reply.Error
+			}
+		}
+		if previous.PendingResources == nil && definitiveResizeRefusal(refusal) {
 			if _, err := withDB(s, func(db *DB) (model.Unit, error) {
 				return model.Unit{}, db.PutVMObservation(ctx, &previous, vm.ReservedDisk())
 			}); err != nil {
 				return nil, internal(err)
 			}
 		}
-		resultStatus := 502
-		if status >= 400 && status < 500 {
-			resultStatus = status
-		}
-		message := "resource update failed"
-		if reply.Error != nil {
-			message = *reply.Error
-		}
-		return nil, apiError(resultStatus, message)
+		return nil, refusal
 	}
 	confirmed := reply.Data
 	if confirmed == nil {
@@ -159,4 +236,46 @@ func (s *Server) sendResize(ctx context.Context, client *agentClient, host model
 		return nil, internal(err)
 	}
 	return confirmed, nil
+}
+
+func definitiveResizeRefusal(err *APIError) bool {
+	if err == nil {
+		return false
+	}
+	if err.Failure != nil {
+		return err.Failure.Class == "terminal" || err.Failure.Class == "state"
+	}
+	return err.Status == 400 || err.Status == 409
+}
+
+func (s *Server) publishManagedRoot(ctx context.Context, current *model.Volume, size uint32) error {
+	published := *current
+	published.SizeMiB = size
+	published.PendingSizeMiB = 0
+	published.Phase = "ready"
+	published.State = "ready"
+	published.Error = nil
+	if published.AttachedTo != "" {
+		published.State = "attached"
+	}
+	published.Revision++
+	_, err := withDB(s, func(db *DB) (model.Unit, error) { return model.Unit{}, db.PutVolume(ctx, &published) })
+	return err
+}
+
+func (s *Server) restoreManagedRoot(ctx context.Context, previous *model.Volume, delta uint32) error {
+	_, err := withDB(s, func(db *DB) (model.Unit, error) {
+		return model.Unit{}, db.transaction(ctx, "managed root resize release", func(tx *DB) error {
+			if err := tx.PutVolume(ctx, previous); err != nil {
+				return err
+			}
+			host, err := tx.GetHost(ctx, previous.HostID)
+			if err != nil || host == nil {
+				return err
+			}
+			host.Resource.DiskUsed = model.SatSub(host.Resource.DiskUsed, delta)
+			return tx.PutHost(ctx, host)
+		})
+	})
+	return err
 }

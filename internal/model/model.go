@@ -62,9 +62,10 @@ func (o VmOptions) ConfigDiskMiB(engine Engine) uint32 {
 func (v Vm) ReservedDisk() uint32 {
 	disk := v.Disk
 	if v.Options.RootManaged {
+		// The root bytes, including an in-flight growth, are reserved on the
+		// volume. PendingResources is only the retry target.
 		disk = SatAdd(v.Options.RootDiskCharge, v.Options.ConfigDiskMiB(v.Engine))
-	}
-	if v.PendingResources != nil {
+	} else if v.PendingResources != nil {
 		disk = max(disk, SatAdd(v.PendingResources.Disk, v.Options.ConfigDiskMiB(v.Engine)))
 	}
 	return SatAdd(disk, v.Backup.ReservedMiB())
