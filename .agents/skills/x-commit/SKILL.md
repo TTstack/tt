@@ -29,4 +29,5 @@ required fixes. Accept optional Git pathspecs, separated from Git options with
 5. Re-review the aggregate change and run the final applicable gates once. Report
    hashes/subjects, validation results, outstanding findings and untouched baseline.
 
-Do not automatically bump a version, tag, push, amend or rewrite history.
+Do not automatically bump a version, tag, push, amend, or rewrite history; the
+user's explicit request authorizes these actions.

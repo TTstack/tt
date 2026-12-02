@@ -27,4 +27,5 @@ rules; reject unknown options.
 5. Report scope, coverage, findings, audit changes and validation limits. A clean
    review means no confirmed findings within the stated coverage, not full parity.
 
-Never stage, commit, bump versions, tag or push in this workflow.
+Do not stage, commit, bump versions, tag, or push in this workflow unless the
+user explicitly requests it.

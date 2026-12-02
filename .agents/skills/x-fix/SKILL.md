@@ -29,5 +29,5 @@ This explicit invocation authorizes local fix commits. Accept no arguments.
    dispositions, validation limits, and commit hashes/subjects.
 
 Do not silently move blocked work to Won't Fix. Preserve validated commits on an
-incomplete run; report the remaining work. No automatic version bump, tag, push
-or history rewrite.
+incomplete run; report the remaining work. No automatic version bump, tag, push,
+or history rewrite; the user's explicit request authorizes these actions.

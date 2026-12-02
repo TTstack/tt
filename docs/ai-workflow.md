@@ -80,7 +80,8 @@ Edits and commits in one worktree are sequential.
 Read-only reviews can inspect detached HEAD or an in-progress merge, stating the
 scope limits. Before mutating/committing in a merge, rebase or cherry-pick, or
 committing on detached HEAD, resolve the intended branch/operation with the user.
-Do not change branches or rewrite history to bypass it.
+Do not change branches or rewrite history to bypass it unless the user
+explicitly requests it.
 
 ## Go validation
 
@@ -168,9 +169,9 @@ restore that unresolved finding. Do not make empty commits.
 
 There is no automatic patch bump, changelog generation, tag or push. Change a
 product version or the pinned oracle revision only within an explicit release or
-compatibility-review task. Never amend, rebase or force-push as part of these
-skills. Release, deployment, fixture rebaselining and host mutation require their
-own task scope.
+compatibility-review task. Do not amend, rebase, or force-push as part of these
+skills unless the user explicitly requests it. Release, deployment, fixture
+rebaselining and host mutation require their own task scope.
 
 ## Evidence and handoff
 
