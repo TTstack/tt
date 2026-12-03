@@ -1,15 +1,20 @@
-# Current maintenance findings
+# Audit Findings
 
-Registry rules and entry format live in [the review guide](ai-review.md#audit-registry).
-This registry starts without imported historical findings. An empty Open section
-does not certify a full audit; dated reports remain in
-[validation evidence](README.md#validation-evidence) and must be rechecked before
-becoming current findings.
+> Maintained by `$x-review`, `$x-fix`, `$x-commit` and `$x-overhaul`.
+> Entry format and severities: [review-guide §Registry](ai-review.md#audit-registry).
 
 ## Open
 
-None recorded.
+*None.*
+
+---
 
 ## Won't Fix
 
-None recorded.
+*None.*
+
+---
+
+## Rejected
+
+*None.*
