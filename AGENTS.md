@@ -7,9 +7,10 @@ behavioral and wire parity with the Rust release, in idiomatic Go. Read
 ## AI workflows
 
 This file is the shared agent entrypoint. Reusable workflows live in
-`.agents/skills/`: `$x-review` reviews, `$x-fix` fixes recorded findings,
+`.agents/skills/`: `$x-review` reports findings, `$x-fix` repairs selected findings,
 `$x-commit` reviews and commits intended work, and `$x-overhaul` combines review,
-fixes and commits. These skills require explicit invocation; ordinary requests
+fixes and commits. Use `$x-tidy-docs` for documentation and `$x-tidy-code`
+for behavior-preserving deduplication. These skills require explicit invocation; ordinary requests
 do not implicitly authorize commits. See [docs/ai-workflow.md](docs/ai-workflow.md)
 for scopes, ownership, validation and commit rules. Read
 [docs/ai-review.md](docs/ai-review.md) for review evidence and subsystem checks.

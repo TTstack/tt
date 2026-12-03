@@ -1,31 +1,44 @@
 ---
 name: x-review
-description: Review tt changes or the full repository for Go correctness, Rust parity, and lifecycle recovery defects. Invoke explicitly as $x-review; accepts a scope and optional --fix.
+description: Inspect a selected Git scope and report evidence-backed defects. Use only when the user explicitly invokes $x-review.
 ---
 
-# Review tt
+# Review a change
 
-Read [the shared workflow](../../../docs/ai-workflow.md) and
-[the review guide](../../../docs/ai-review.md). Resolve repository paths from the
-Git root; the links above are relative to this file.
+Return findings in the response. Keep the checkout, index, refs and audit registry
+read-only. If verification needs to generate files, use a disposable snapshot.
 
-Accept one scope (`N`, `all`, `staged`, `worktree`, commit, or `A..B`) and optional
-`--fix`. Empty scope means the latest commit. Apply the shared scope-resolution
-rules; reject unknown options.
+## Select the scope
 
-1. Record the worktree baseline and freeze the review scope. Inspect the complete
-   diff, surrounding functions, relevant callers and tests. For `all`, keep a
-   tracked-file coverage ledger, including docs, tools, CI and `.agents/`.
-2. Apply the subsystem checks and try to refute each candidate. Historical
-   scopes report only defects still present in the current implementation.
-3. Deduplicate confirmed findings and reconcile in-scope entries in
-   `docs/audit.md`. Code stays read-only without `--fix`; the audit registry is
-   the only allowed write unless the user requested a completely read-only run.
-4. With `--fix`, apply confirmed in-scope fixes sequentially, add meaningful
-   regression coverage, run the applicable validation, and re-review. Preserve
-   inseparable baseline edits and leave blocked findings Open.
-5. Report scope, coverage, findings, audit changes and validation limits. A clean
-   review means no confirmed findings within the stated coverage, not full parity.
+Accept at most one scope argument. Reject options, invalid revisions and counts
+outside the available first-parent history. Record the starting HEAD and Git status.
 
-Do not stage, commit, bump versions, tag, or push in this workflow unless the
-user explicitly requests it.
+| Scope | Snapshot and comparison |
+|---|---|
+| Omitted or one revision | Compare the commit with its first parent, using the empty tree for a root commit. |
+| Positive integer N | Select the last N commits on the first-parent chain. Compare HEAD with the first parent of the oldest selected commit, or the empty tree if that commit is the root. |
+| A..B | Inspect the endpoint diff and use the range log for context. |
+| staged | Inspect the index diff. Read full files and verify callers and tests from the index snapshot. |
+| worktree | Inspect the diff against HEAD and the intended untracked files. |
+| all | Inventory tracked paths and inspect their current working-tree contents, accounting for pending deletions. |
+
+Resolve revisions as commits with `git rev-parse --verify --end-of-options`
+and a quoted commit expression. Use the repository's scope conventions for
+ambiguous numeric names. For a count, `git rev-list --first-parent --count HEAD`
+gives the available history. Use `HEAD~N` only when that count exceeds N.
+For a historical selection, distinguish a still-present regression from one
+already repaired at HEAD.
+
+## Review and report
+
+Read the owning contracts, implementations, callers and tests in the selected
+snapshot. Check reachable boundary and failure paths, concurrency and public
+or persisted compatibility where relevant. Test each candidate against existing
+guards and caller obligations. For a full review, track coverage and identify
+any gaps.
+
+Group findings by root cause and order them by impact. Give the location, the
+trigger, the observed or traced outcome, and the evidence that distinguishes
+it from correct behavior. Reference existing audit IDs when applicable.
+Report the scope, checks performed and remaining limits, including when no
+confirmed findings remain.

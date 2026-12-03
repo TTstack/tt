@@ -123,5 +123,4 @@ Won't Fix entries also include **Reason** and a condition for reconsideration.
 Recheck relevant retained entries when their code or assumptions change. Remove
 fixed, obsolete or disproven entries with evidence in the fix, report or Git
 history. Keep unrelated entries during narrow reviews. Do not add a Resolved
-section or timestamps that imply current validation. In `x-review`, registry
-edits are the only default write; an explicit no-writes instruction overrides it.
+section or timestamps that imply current validation. Standalone `x-review` reports proposed dispositions in its response.

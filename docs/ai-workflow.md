@@ -15,21 +15,19 @@ selection for these workflows, following the
 
 | Invocation | Default scope | Writes | Local commits |
 |---|---|---|---|
-| [`$x-review`](../.agents/skills/x-review/SKILL.md) | Latest commit | Audit registry only | No |
-| `$x-review <scope> --fix` | Selected scope | Confirmed fixes, tests, docs and audit | No |
+| [`$x-review`](../.agents/skills/x-review/SKILL.md) | Latest commit | None (report only) | No |
 | [`$x-fix`](../.agents/skills/x-fix/SKILL.md) | Current audit Open entries | Verified fixes and dispositions | One per independent issue |
-| [`$x-commit [pathspecs]`](../.agents/skills/x-commit/SKILL.md) | Intended worktree changes | Required fixes and audit | Intended units |
+| [`$x-commit [pathspecs]`](../.agents/skills/x-commit/SKILL.md) | Intended worktree changes | Staging and any outstanding audit entries | Intended units |
 | [`$x-overhaul [scope]`](../.agents/skills/x-overhaul/SKILL.md) | Latest commit | In-scope fixes and audit | One per independent issue |
 
-For example, `$x-review worktree` reviews pending changes; `$x-review 3 --fix`
-fixes still-present defects introduced in the last three commits without
-committing; `$x-commit internal/ctl docs/compatibility.md` reviews and commits
+For example, `$x-review worktree` reviews pending changes. `$x-review 3` reports
+regressions introduced in the last three first-parent commits. `$x-commit internal/ctl docs/compatibility.md` reviews and commits
 intended changes matching those paths. `$x-overhaul all` is a whole-repository
 review and repair, not permission for unrelated refactoring or new features.
 
 Ordinary requests such as "fix this test" use repository conventions without
 automatically invoking a commit workflow. Explicit instructions in the current
-task take precedence: a completely read-only review also leaves the audit alone.
+task take precedence. Standalone reviews return their findings in the response.
 
 ## Scope resolution
 
@@ -41,7 +39,7 @@ after `--`. Do not splice unchecked arguments into shell commands.
 | Input | Reviewed content |
 |---|---|
 | Empty | `HEAD` versus its first parent; a root commit versus the empty tree |
-| Positive integer `N` | Last N commits and net diff from `HEAD~N` to `HEAD` |
+| Positive integer `N` | Last N first-parent commits compared with the parent of the oldest selected commit, or the empty tree for a root commit |
 | `staged` | Index diff, preserving existing staged/unstaged boundaries |
 | `worktree` | `git diff HEAD` plus intended untracked files listed by `git ls-files --others --exclude-standard` |
 | `all` | Tracked-file inventory from `git ls-files`; report any relevant untracked work separately |
@@ -51,10 +49,10 @@ after `--`. Do not splice unchecked arguments into shell commands.
 `A..B` uses those endpoints consistently; do not silently substitute the
 merge-base diff `A...B`. A merge commit is reviewed against its first parent,
 with other parents inspected when needed to explain resolution behavior. If a
-count exceeds available parents or a revision is ambiguous, explain the invalid
+count exceeds available first-parent commits or a revision is ambiguous, explain the invalid
 scope and request a valid one. An all-digit token is a count unless it also
 resolves to a commit, in which case clarify. Reject multiple scopes and unknown
-flags; do not silently broaden scope. Only `x-review` accepts `--fix`.
+flags; do not silently broaden scope.
 
 For historical scopes, verify findings against the current code before recording
 or fixing them. Do not check out an old revision over a dirty worktree. Related
