@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/TTstack/tt/internal/api"
@@ -183,5 +184,40 @@ func TestRustCLIOutputAndRequests(t *testing.T) {
 				t.Errorf("requests differ\ngot: %#v\nwant: %#v", got, tc.Requests)
 			}
 		})
+	}
+}
+
+func TestResourceIDsRejectQueryAndFragmentDelimiters(t *testing.T) {
+	var hits atomic.Int32
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		t.Errorf("request reached the controller: %s %s", r.Method, r.URL.RequestURI())
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer peer.Close()
+	cases := [][]string{
+		{"env", "delete", "demo?really"},
+		{"env", "delete", "demo#note"},
+		{"env", "show", "demo?really"},
+		{"env", "stop", "demo?x"},
+		{"env", "start", "demo#x"},
+		{"host", "show", "node-a?x"},
+		{"host", "remove", "node-a#x"},
+		{"host", "detach", "node-a?x"},
+		{"env", "create", "demo?really", "--image", "ubuntu"},
+	}
+	for _, args := range cases {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			app := newApplication(&stdout, &stderr)
+			app.configPath = func() (string, error) { return filepath.Join(t.TempDir(), "config"), nil }
+			code := app.run(append([]string{"--server", peer.URL, "--api-key", "fixture-key"}, args...))
+			if code == 0 || !strings.Contains(stderr.String(), "invalid characters") {
+				t.Fatal(code, stderr.String())
+			}
+		})
+	}
+	if hits.Load() != 0 {
+		t.Fatal(hits.Load())
 	}
 }
