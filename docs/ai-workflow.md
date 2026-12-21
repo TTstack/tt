@@ -15,12 +15,12 @@ selection for these workflows, following the
 
 | Invocation | Default scope | Writes | Local commits |
 |---|---|---|---|
-| [`$x-review`](../.agents/skills/x-review/SKILL.md) | Latest commit | `docs/audit.md` (findings/dispositions only) | No |
-| [`$x-fix`](../.agents/skills/x-fix/SKILL.md) | Current audit Open entries | Verified fixes and dispositions | One per independent issue |
-| [`$x-commit [pathspecs]`](../.agents/skills/x-commit/SKILL.md) | Intended worktree changes | Staging and any outstanding audit entries | Intended units |
-| [`$x-overhaul [scope]`](../.agents/skills/x-overhaul/SKILL.md) | Latest commit | In-scope fixes and audit | One per independent issue |
+| [`$x-review`](../.agents/skills/x-review/SKILL.md) | Latest commit | `docs/audit.md` incrementally by category (security last) | No |
+| [`$x-fix`](../.agents/skills/x-fix/SKILL.md) | Current audit Open entries | Verified fixes and dispositions by category | One per root cause |
+| [`$x-commit [pathspecs]`](../.agents/skills/x-commit/SKILL.md) | Intended worktree changes | Staging and any outstanding audit entries | One per root-cause unit |
+| [`$x-overhaul [scope]`](../.agents/skills/x-overhaul/SKILL.md) | Latest commit | In-scope fixes and audit by category (security last) | One per root cause |
 | [`$x-tidy-docs [paths]`](../.agents/skills/x-tidy-docs/SKILL.md) | All tracked docs | Documentation and skill metadata only | One per validated topic |
-| [`$x-tidy-code [paths]`](../.agents/skills/x-tidy-code/SKILL.md) | Whole workspace | Behavior-preserving deduplication only | No |
+| [`$x-tidy-code [paths]`](../.agents/skills/x-tidy-code/SKILL.md) | Whole workspace | Behavior-preserving deduplication only | One per validated cluster |
 
 For example, `$x-review worktree` reviews pending changes. `$x-review 3` reports
 regressions introduced in the last three first-parent commits. `$x-commit internal/ctl docs/compatibility.md` reviews and commits
@@ -149,7 +149,7 @@ reuse. A timeout is not permission to rerun destructive cleanup.
 ## Atomic local commits
 
 This section applies only when committing is authorized by the user or by an
-explicit `x-fix`, `x-commit`, `x-tidy-docs` or `x-overhaul` invocation.
+explicit `x-fix`, `x-commit`, `x-tidy-docs`, `x-tidy-code` or `x-overhaul` invocation.
 
 1. One independent issue/root cause per commit, including its regression, contract
    docs and audit update. Bundle multiple symptoms only when they share that
