@@ -50,8 +50,13 @@ preserve the observable contract.
 ## Validation evidence
 
 - [Upstream baseline and feature backports, 2026-10-30](validation/upstream-backports-2026-10-30.md): separate baseline/candidate native matrices, fixes, upgrade boundary and cleanup.
-
+- [Durable workspace compute checkpoint, 2026-10-28](validation/durable-workspace-checkpoint-2026-10-28.md): historical feature-source checkpoint for optional extensions.
+- [Command policy, 2026-10-27](validation/command-policy-2026-10-27.md): historical feature-source evidence for per-call Firecracker stop policy.
+- [Persistent volumes, 2026-10-27](validation/persistent-volumes-2026-10-27.md): historical feature-source evidence for file/zvol persistent disks and checkpoints.
+- [Workspace recovery, 2026-10-27](validation/workspace-recovery-2026-10-27.md): historical feature-source evidence for complete workspace checkpoints and restore.
 - [Repository overhaul, 2026-10-27](validation/overhaul-2026-10-27.md): full-scope inventory, resize reservation/deployment diagnostic fixes, local gates and verification limits.
+- [Distributed Go-only live test, 2026-10-26](validation/distributed-2026-10-26.md): Gentoo/OpenRC, Ubuntu/systemd and FreeBSD 15.1 live matrix, OpenRC/Docker findings and cleanup.
+- [Code review, 2026-10-26](validation/code-review-2026-10-26.md): historical repository-wide review record and same-day dispositions.
 - [Shared-core parity, 2026-09-30](validation/shared-core-2026-09-30.md): Rust wire fixtures, bounded commands, native FreeBSD race/integration checks and limits.
 - [Storage/network parity, 2026-09-30](validation/storage-network-2026-09-30.md): Rust network fixtures, native FreeBSD file/ext4/ZFS tests, ownership and crash recovery.
 - [Engine parity](validation/engines-2026-09-30.md): command/configuration fixtures and ownership gates.
