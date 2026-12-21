@@ -96,12 +96,14 @@ historical review. An empty registry means no recorded Open entries; it does not
 certify a complete audit. Existing dated reports under `docs/validation/` remain
 historical evidence; recheck their claims before promoting one into the registry.
 
-Use two sections:
+Use three sections:
 
 - **Open**: confirmed actionable defect, including one awaiting verification of
   a proposed fix, ownership resolution or required validation.
 - **Won't Fix**: real defect with a concrete reason a safe fix is currently
   disproportionate. A failed check or missing access alone is not this reason.
+- **Rejected**: candidate recorded by the registry structure when explicitly
+  refuted and retained for traceability.
 
 Do not record speculative parity claims as confirmed findings. Report unresolved
 candidates and coverage/access limits in the review output. A confirmed defect
@@ -122,5 +124,6 @@ deduplicate by root cause and order by severity. Each entry contains:
 Won't Fix entries also include **Reason** and a condition for reconsideration.
 Recheck relevant retained entries when their code or assumptions change. Remove
 fixed, obsolete or disproven entries with evidence in the fix, report or Git
-history. Keep unrelated entries during narrow reviews. Do not add a Resolved
-section or timestamps that imply current validation. Standalone `x-review` reports proposed dispositions in its response.
+history. Keep unrelated entries during narrow reviews. Do not add a Resolved section or timestamps that imply current validation.
+Standalone `x-review` writes confirmed findings and revised dispositions to
+`docs/audit.md` as its only edit, without committing, and summarizes them in its response.

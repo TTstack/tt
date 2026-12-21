@@ -15,10 +15,12 @@ selection for these workflows, following the
 
 | Invocation | Default scope | Writes | Local commits |
 |---|---|---|---|
-| [`$x-review`](../.agents/skills/x-review/SKILL.md) | Latest commit | None (report only) | No |
+| [`$x-review`](../.agents/skills/x-review/SKILL.md) | Latest commit | `docs/audit.md` (findings/dispositions only) | No |
 | [`$x-fix`](../.agents/skills/x-fix/SKILL.md) | Current audit Open entries | Verified fixes and dispositions | One per independent issue |
 | [`$x-commit [pathspecs]`](../.agents/skills/x-commit/SKILL.md) | Intended worktree changes | Staging and any outstanding audit entries | Intended units |
 | [`$x-overhaul [scope]`](../.agents/skills/x-overhaul/SKILL.md) | Latest commit | In-scope fixes and audit | One per independent issue |
+| [`$x-tidy-docs [paths]`](../.agents/skills/x-tidy-docs/SKILL.md) | All tracked docs | Documentation and skill metadata only | One per validated topic |
+| [`$x-tidy-code [paths]`](../.agents/skills/x-tidy-code/SKILL.md) | Whole workspace | Behavior-preserving deduplication only | No |
 
 For example, `$x-review worktree` reviews pending changes. `$x-review 3` reports
 regressions introduced in the last three first-parent commits. `$x-commit internal/ctl docs/compatibility.md` reviews and commits
@@ -27,19 +29,20 @@ review and repair, not permission for unrelated refactoring or new features.
 
 Ordinary requests such as "fix this test" use repository conventions without
 automatically invoking a commit workflow. Explicit instructions in the current
-task take precedence. Standalone reviews return their findings in the response.
+task take precedence. Standalone reviews record confirmed findings and revised dispositions in
+[`docs/audit.md`](audit.md) without committing, and summarize them in the response.
 
 ## Scope resolution
 
 Resolve and freeze revisions at invocation start. Verify each as a commit using
-`git rev-parse --verify --quiet '<revision>^{commit}'`. Treat user arguments as
-data: quote them, reject options where revisions are expected, and put pathspecs
-after `--`. Do not splice unchecked arguments into shell commands.
+`git rev-parse --verify --end-of-options '<revision>^{commit}'`. Treat user
+arguments as data: quote them, reject options where revisions are expected, and
+put pathspecs after `--`. Do not splice unchecked arguments into shell commands.
 
 | Input | Reviewed content |
 |---|---|
 | Empty | `HEAD` versus its first parent; a root commit versus the empty tree |
-| Positive integer `N` | Last N first-parent commits compared with the parent of the oldest selected commit, or the empty tree for a root commit |
+| Positive integer `N` | Last N first-parent commits compared with the parent of the oldest selected commit, or the empty tree if that commit is genuinely parentless |
 | `staged` | Index diff, preserving existing staged/unstaged boundaries |
 | `worktree` | `git diff HEAD` plus intended untracked files listed by `git ls-files --others --exclude-standard` |
 | `all` | Tracked-file inventory from `git ls-files`; report any relevant untracked work separately |
@@ -48,11 +51,17 @@ after `--`. Do not splice unchecked arguments into shell commands.
 
 `A..B` uses those endpoints consistently; do not silently substitute the
 merge-base diff `A...B`. A merge commit is reviewed against its first parent,
-with other parents inspected when needed to explain resolution behavior. If a
-count exceeds available first-parent commits or a revision is ambiguous, explain the invalid
-scope and request a valid one. An all-digit token is a count unless it also
-resolves to a commit, in which case clarify. Reject multiple scopes and unknown
-flags; do not silently broaden scope.
+with other parents inspected when needed to explain resolution behavior. For a
+count, `git rev-list --first-parent --count HEAD` gives the available history;
+`N` is valid when `1 ≤ N ≤` that count. When `N` equals the count, compare
+against the empty tree only if the oldest selected commit is genuinely
+parentless; a truncated clone leaves a shallow boundary that still records a
+parent, so stop and report instead of widening the diff to every file. When `N`
+exceeds the count or any requested scope is invalid or ambiguous, stop before
+review work without substituting, clamping, or broadening scope, and report the
+rejection evidence, valid scopes, and that no findings were produced. An
+all-digit token is a count unless it also resolves to a commit, in which case
+clarify. Reject multiple scopes and unknown flags.
 
 For historical scopes, verify findings against the current code before recording
 or fixing them. Do not check out an old revision over a dirty worktree. Related
@@ -114,7 +123,8 @@ running `make fmt` across unrelated changes.
 
 Inspect opt-in test settings before local test runs. Normal local runs leave
 `TT_TEST_INTEGRATION`, `TT_TEST_AGENT_ORACLE`, `TT_TEST_CTL_ORACLE`,
-`TT_TEST_ZVOL_PARENT` and `TT_TEST_REQUIRE_REFLINK` unset. Their uses are distinct:
+`TT_TEST_ZVOL_PARENT`, `TT_NATIVE_INVENTORY_PARENT` and
+`TT_TEST_REQUIRE_REFLINK` unset. Their uses are distinct:
 
 - `TT_TEST_INTEGRATION=1` enables real tool/disk/service tests; CI installs their
   prerequisites. Missing tools fail an opted-in suite.
@@ -122,6 +132,9 @@ Inspect opt-in test settings before local test runs. Normal local runs leave
   executables for database interchange on an authorized test host.
 - `TT_TEST_ZVOL_PARENT` selects a dedicated, quota-limited ZFS parent; it enables
   destructive writes to task-created child volumes and is never a local default.
+- `TT_NATIVE_INVENTORY_PARENT` selects a dedicated, owner-tagged ZFS parent for
+  the native ZFS inventory test (`internal/agent/inventory_native_test.go`); it
+  creates and destroys a child dataset and is never a local default.
 - `TT_TEST_REQUIRE_REFLINK=1` requires strict reflink qualification on a suitable
   filesystem instead of treating an unsupported backend as coverage.
 
@@ -136,7 +149,7 @@ reuse. A timeout is not permission to rerun destructive cleanup.
 ## Atomic local commits
 
 This section applies only when committing is authorized by the user or by an
-explicit `x-fix`, `x-commit` or `x-overhaul` invocation.
+explicit `x-fix`, `x-commit`, `x-tidy-docs` or `x-overhaul` invocation.
 
 1. One independent issue/root cause per commit, including its regression, contract
    docs and audit update. Bundle multiple symptoms only when they share that
