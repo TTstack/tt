@@ -125,5 +125,5 @@ Won't Fix entries also include **Reason** and a condition for reconsideration.
 Recheck relevant retained entries when their code or assumptions change. Remove
 fixed, obsolete or disproven entries with evidence in the fix, report or Git
 history. Keep unrelated entries during narrow reviews. Do not add a Resolved section or timestamps that imply current validation.
-Standalone `x-review` writes confirmed findings and revised dispositions to
-`docs/audit.md` as its only edit, without committing, and summarizes them in its response.
+`x-review` is strictly read-only: it reports confirmed findings and revised dispositions
+in a structured report, and `x-record` persists them to `docs/audit.md` as one registry-only commit.
