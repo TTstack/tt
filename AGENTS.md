@@ -9,8 +9,8 @@ behavioral and wire parity with the Rust release, in idiomatic Go. Read
 This file is the shared agent entrypoint. Reusable workflows live in
 `.agents/skills/`: `$x-review` audits vertically by category and updates `docs/audit.md` without committing, `$x-fix` repairs findings and atomically commits each validated root cause or owned unit,
 `$x-bump-version` checks and performs any owed local version bump, and `$x-overhaul` composes
-`$x-tidy-docs` → `$x-review` → `$x-fix` → `$x-bump-version`. Use `$x-tidy-docs` for documentation
-and `$x-tidy-code` for behavior-preserving deduplication (each commits validated units locally). These skills require explicit invocation; ordinary requests
+`$x-tidy` → `$x-review` → `$x-fix` → `$x-bump-version`. Use `$x-tidy` for conservative
+documentation and provably safe code tidying (committing validated units locally). These skills require explicit invocation; ordinary requests
 do not implicitly authorize commits. See [docs/ai-workflow.md](docs/ai-workflow.md)
 for scopes, ownership, validation and commit rules. Read
 [docs/ai-review.md](docs/ai-review.md) for review evidence and subsystem checks.
