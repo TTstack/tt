@@ -15,11 +15,12 @@ selection for these workflows, following the
 
 | Invocation | Default scope | Writes | Local commits |
 |---|---|---|---|
-| [`$x-review`](../.agents/skills/x-review/SKILL.md) | Latest commit | Nothing (read-only structured report, security last) | No |
-| [`$x-record`](../.agents/skills/x-record/SKILL.md) | `$x-review` report | `docs/audit.md` only | One registry-only commit |
+| [`$x-review`](../.agents/skills/x-review/SKILL.md) | Latest commit | `$x-review-audit` → `$x-review-record` | One registry-only commit |
+| [`$x-review-audit`](../.agents/skills/x-review-audit/SKILL.md) | Latest commit | Nothing (read-only structured report, security last) | No |
+| [`$x-review-record`](../.agents/skills/x-review-record/SKILL.md) | `$x-review-audit` report | `docs/audit.md` only | One registry-only commit |
 | [`$x-fix`](../.agents/skills/x-fix/SKILL.md) | Audit Open entries, findings, or owned units | Verified fixes, dispositions, and owned units | One per root cause / unit |
 | [`$x-bump-version`](../.agents/skills/x-bump-version/SKILL.md) | Optional scope or explicit target | Version bump only (when owed / requested) | At most one bump commit |
-| [`$x-overhaul [scope]`](../.agents/skills/x-overhaul/SKILL.md) | Latest commit | `$x-tidy` → `$x-review` → `$x-fix` → `$x-record` → `$x-bump-version` | Per root cause / unit |
+| [`$x-overhaul [scope]`](../.agents/skills/x-overhaul/SKILL.md) | Latest commit | `$x-tidy` → `$x-review-audit` → `$x-fix` → `$x-review-record` → `$x-bump-version` | Per root cause / unit |
 | [`$x-tidy [docs\|code] [paths]`](../.agents/skills/x-tidy/SKILL.md) | Whole repository | Verified docs and provably safe code duplicates | One per validated unit |
 
 For example, `$x-review worktree` reviews pending changes. `$x-review 3` reports
@@ -29,8 +30,8 @@ review and repair, not permission for unrelated refactoring or new features.
 
 Ordinary requests such as "fix this test" use repository conventions without
 automatically invoking a commit workflow. Explicit instructions in the current
-task take precedence. Reviews are strictly read-only and report confirmed findings and revised dispositions;
-`x-record` persists them in [`docs/audit.md`](audit.md) as one registry-only commit.
+task take precedence. `x-review-audit` is strictly read-only and reports confirmed findings and revised dispositions;
+`x-review-record` persists them in [`docs/audit.md`](audit.md) as one registry-only commit.
 
 ## Scope resolution
 

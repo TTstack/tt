@@ -7,9 +7,9 @@ behavioral and wire parity with the Rust release, in idiomatic Go. Read
 ## AI workflows
 
 This file is the shared agent entrypoint. Reusable workflows live in
-`.agents/skills/`: `$x-review` audits vertically by category (strictly read-only), `$x-record` persists its findings to `docs/audit.md` in one registry-only commit, `$x-fix` repairs findings and atomically commits each validated root cause or owned unit,
+`.agents/skills/`: `$x-review` audits then records (`$x-review-audit` is strictly read-only; `$x-review-record` persists the findings to `docs/audit.md` in one registry-only commit), `$x-fix` repairs findings and atomically commits each validated root cause or owned unit,
 `$x-bump-version` checks and performs any owed local version bump, and `$x-overhaul` composes
-`$x-tidy` → `$x-review` → `$x-fix` → `$x-record` → `$x-bump-version`. Use `$x-tidy` for conservative
+`$x-tidy` → `$x-review-audit` → `$x-fix` → `$x-review-record` → `$x-bump-version`. Use `$x-tidy` for conservative
 documentation and provably safe code tidying (committing validated units locally). These skills require explicit invocation; ordinary requests
 do not implicitly authorize commits. See [docs/ai-workflow.md](docs/ai-workflow.md)
 for scopes, ownership, validation and commit rules. Read
