@@ -1,6 +1,6 @@
 # HTTP API
 
-Both agent and controller APIs are implemented through phase 5. Their complete
+Both agent and controller APIs are implemented. Their complete
 route contracts are listed in [compatibility.md](compatibility.md#3-http-surface).
 Optional command, volume, recovery, archive and epoch APIs are specified in
 [compatibility §10–15](compatibility.md#10-durable-command-envelope-optional-extension).

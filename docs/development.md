@@ -16,6 +16,7 @@ make build     # debug binaries into ./bin
 make release   # optimized binaries
 make test      # go test ./...
 make lint      # gofmt check + go vet
+make cross     # CGo-disabled Linux/amd64 and FreeBSD/amd64 builds
 make fmt       # gofmt -w
 make clean
 make install PREFIX=/opt/ttstack   # copy release binaries
@@ -80,7 +81,7 @@ not mean SQLite has no transitive dependencies. Use versions compatible with Go
 | `github.com/BurntSushi/toml` | `deploy.toml` parsing |
 | `golang.org/x/sys/unix` | `flock`, TUN ioctls, `FICLONE`, `statfs` |
 
-The SQLite driver is now imported by the agent. Its required pure-Go indirect
+The SQLite driver is imported by both the agent and the controller. Its required pure-Go indirect
 modules are recorded in `go.mod`; the `modernc.org/libc` module does not introduce
 CGo into production builds. No additional direct dependency was added.
 

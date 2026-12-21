@@ -42,19 +42,24 @@ internal/
   guestconfig  opaque guest files: validation, SHA-256 digest, ext4 config disk
   sshboot      SSH option resolution, seed script generation, readiness probes
   command      durable command receipts, receiver watermarks and forwarding context
+  commandline  decimal unsigned flag parsing, argument checks and shared version
   auth         API key parsing/compare and the bearer middleware
   runcmd       bounded command execution, output capture, polling helpers
   engine       Engine interface + factory, PID recovery/termination,
-               qemu.go firecracker.go sandbox.go docker.go bhyve.go jail.go
+               qemu_linux.go firecracker_linux.go sandbox_linux.go
+               docker_linux.go bhyve_freebsd.go jail_freebsd.go
   netcfg       bridge/TAP/NAT/DNAT (Linux), isolation, FreeBSD PF, TAP naming
   storage      ImageStore interface, file.go zvol.go, backup.go (artifacts),
-               volume.go (independent disk/checkpoint primitives)
-  agent        runtime.go (lifecycle), handler.go (HTTP), backup.go (worker),
-               sshingress.go, volume.go/volume_binding.go/volume_http.go, config.go
-  ctl          db.go, scheduler.go, handler.go, web.go (dashboard), backup.go
-               (forwarding), volume*.go (admission/catalog/forwarding), config.go
-  cli          client.go, root.go + per-command files, deploy.go, imagebuilder.go,
-               ttconfig.go
+               archive.go, inventory*.go, volume.go (disk/checkpoint primitives)
+  agent        runtime.go (lifecycle), server.go (HTTP), backup*.go (worker),
+               sshingress.go, archive.go, inventory.go, control_*.go, observe.go,
+               quarantine_capacity.go, volume*.go, config.go
+  ctl          db.go, scheduler.go, handler.go (HTTP + embedded web/index.html),
+               server.go, backup.go (forwarding), archive.go, control*.go,
+               fence.go, managed_env.go, recovery*.go, resize.go, volume*.go,
+               config.go
+  cli          client.go, root.go + per-command files, deploy*.go,
+               image_builder.go, image_platform.go, ttconfig.go
 ```
 
 Rules: `internal/` packages never import `cmd/`. Shared wire types and policy are
@@ -68,12 +73,14 @@ Go package imports must form this directed graph (arrows mean "imports"):
 
 ```text
 model -> standard library, uuid (backup revision defaults)
+commandline -> standard library
 api -> model
 capability -> model
 backup -> model
 guestconfig -> model, capability, runcmd
-sshboot -> model, capability, guestconfig, runcmd
-auth / command -> api
+sshboot -> model, capability, runcmd
+auth -> api
+command -> api, model, uuid
 engine / netcfg / storage -> shared packages (never agent / ctl / cli)
 agent / ctl / cli -> shared packages (never each other)
 cmd/* -> its component package
@@ -303,6 +310,10 @@ One published recovery point per VM, with durable operations:
   network rules, and re-observes SSH readiness.
 - **Image catalog**: a 15 s background refresh of the image directory; a slow
   scan keeps the previous catalog and reports a warning.
+- **Database and optional extensions**: `<data-dir>/agent.db` uses schema v10
+  (forward upgrades from native v6–v9). Optional `--stop-grace` and
+  `--authority-file` protocols are specified in
+  [compatibility §10–15](compatibility.md#10-durable-command-envelope-optional-extension).
 - **Corruption policy**: unreadable VM rows are never deleted; they disable
   admission and pin reservations to capacity so nothing is silently released.
 

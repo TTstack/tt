@@ -44,17 +44,17 @@ to break an underlying import cycle. Codecs and pure defaults belong with types.
 | `core/src/ssh.rs` | `internal/model` + `internal/sshboot` | options/info in model; option resolution, seed script and probes in sshboot |
 | `core/src/auth.rs` | `internal/auth` | key parsing, constant-time compare |
 | `core/src/command.rs` | `internal/runcmd` | bounded execution |
-| `core/src/lib.rs` `lock_state` | `internal/runcmd` (or `internal/fslock`) | `flock` on the state directory |
+| `core/src/lib.rs` `lock_state` | `internal/runcmd` (`lock_unix.go`, `lock_other.go`) | `flock` on the state directory |
 | `core/src/engine/mod.rs` | `internal/engine/engine.go` | interface, factory, PID recovery |
-| `core/src/engine/qemu.rs` | `internal/engine/qemu.go` | |
-| `core/src/engine/firecracker.rs` | `internal/engine/firecracker.go` | |
-| `core/src/engine/firecracker/sandbox.rs` | `internal/engine/sandbox.go` | |
-| `core/src/engine/docker.rs` | `internal/engine/docker.go` | |
-| `core/src/engine/bhyve.rs` | `internal/engine/bhyve.go` | `_freebsd.go` |
-| `core/src/engine/jail.rs` | `internal/engine/jail.go` | `_freebsd.go` |
-| `core/src/net.rs` | `internal/netcfg/net.go` + `net_linux.go`/`net_freebsd.go` | TAP naming, bridge, NAT |
-| `core/src/net/isolation.rs` | `internal/netcfg/isolation_linux.go` | |
-| `core/src/net/freebsd.rs` | `internal/netcfg/pf_freebsd.go` | |
+| `core/src/engine/qemu.rs` | `internal/engine/qemu_linux.go` | |
+| `core/src/engine/firecracker.rs` | `internal/engine/firecracker_linux.go` | |
+| `core/src/engine/firecracker/sandbox.rs` | `internal/engine/sandbox_linux.go` | |
+| `core/src/engine/docker.rs` | `internal/engine/docker_linux.go` | |
+| `core/src/engine/bhyve.rs` | `internal/engine/bhyve_freebsd.go` | |
+| `core/src/engine/jail.rs` | `internal/engine/jail_freebsd.go` | |
+| `core/src/net.rs` | `internal/netcfg/{network,identifiers,rules}.go`, `net_linux.go`, `net_freebsd.go`, `net_other.go` | TAP naming, bridge, NAT |
+| `core/src/net/isolation.rs` | `internal/netcfg/isolation.nft` + `rules.go` | |
+| `core/src/net/freebsd.rs` | `internal/netcfg/net_freebsd.go` | |
 | `core/src/storage/mod.rs` | `internal/storage/storage.go` | `ImageStore` interface |
 | `core/src/storage/file.rs` | `internal/storage/file.go` | |
 | `core/src/storage/zvol.rs` | `internal/storage/zvol.go` | |
@@ -67,8 +67,8 @@ to break an underlying import cycle. Codecs and pure defaults belong with types.
 | `agent/src/main.rs` | `cmd/tt-agent/main.go` | startup order, loops, routing |
 | `agent/src/config.rs` | `internal/agent/config.go` | flags, auto-detection |
 | `agent/src/auth.rs` | `internal/auth/middleware.go` | shared with the controller |
-| `agent/src/handler.rs` | `internal/agent/handler.go` + `catalog.go` | routes, image catalog |
-| `agent/src/runtime.rs` | `internal/agent/runtime.go` (+ `runtime_db.go`) | lifecycle, reconcile, bindings |
+| `agent/src/handler.rs` | `internal/agent/server.go` | routes, image catalog |
+| `agent/src/runtime.rs` | `internal/agent/runtime.go` (+ `db.go`, `lifecycle.go`, `bindings.go`) | lifecycle, reconcile, bindings |
 | `agent/src/backup.rs` | `internal/agent/backup.go` | claim/admit/finish, cleanup |
 | `agent/src/ssh_ingress.rs` | `internal/agent/sshingress.go` | outer-netns DNAT |
 
@@ -77,22 +77,28 @@ to break an underlying import cycle. Codecs and pure defaults belong with types.
 | Rust file | Go files | Notes |
 |---|---|---|
 | `ctl/src/main.rs` | `cmd/tt-ctl/main.go` | startup, loops, routing |
-| `ctl/src/config.rs` | `internal/ctl/config.go` | three flags |
+| `ctl/src/config.rs` | `internal/ctl/config.go` | four flags (`--listen`, `--data-dir`, `--api-key`, `--authority-file`) |
 | `ctl/src/auth.rs` | `internal/auth/middleware.go` | shared |
-| `ctl/src/db.rs` | `internal/ctl/db.go` | schema v5, migration, detach |
+| `ctl/src/db.rs` | `internal/ctl/db.go` | schema v9 (migration from v5), detach |
 | `ctl/src/scheduler.rs` | `internal/ctl/scheduler.go` | placement rules |
-| `ctl/src/handler.rs` | `internal/ctl/handler.go` (+ `lifecycle.go`, `refresh.go`) | endpoints, state machine |
-| `ctl/src/web.rs` | `internal/ctl/web.go` + `web/index.html` | dashboard |
+| `ctl/src/handler.rs` | `internal/ctl/handler.go` (+ `environment.go`, `hosts.go`, `images.go`, `resize.go`, `refresh.go`) | endpoints, state machine |
+| `ctl/src/web.rs` | `internal/ctl/handler.go` + `web/index.html` | embedded dashboard |
 | `ctl/src/backup.rs` | `internal/ctl/backup.go` | forwarding, reservations |
 
 ## CLI modules
 
 | Rust file | Go files | Notes |
 |---|---|---|
-| `cli/src/main.rs` | `internal/cli/commands.go` + per-command files | command tree, output |
+| `cli/src/main.rs` | `internal/cli/root.go` + `parse.go`, `commands.go`, `environment.go`, `exec.go` | command tree, output |
 | `cli/src/client.rs` | `internal/cli/client.go` + `ttconfig.go` | HTTP client, `~/.ttconfig` |
 | `cli/src/deploy.rs` | `internal/cli/deploy.go` (+ `deploy_remote.go`) | local and distributed |
-| `cli/src/image_builder.rs` | `internal/cli/imagebuilder.go` (+ `recipes.go`) | recipes, checksums |
+| `cli/src/image_builder.rs` | `internal/cli/image_builder.go` (+ `image_platform.go`) | recipes, checksums |
+
+Go-only packages with no direct Rust counterpart: `internal/command` (durable
+command journal and authority helpers for
+[compatibility §10–15](compatibility.md#10-durable-command-envelope-optional-extension))
+and `internal/commandline` (shared decimal unsigned flag parsing and version);
+see [architecture.md §2](architecture.md#2-package-layout).
 
 ## Type and function naming
 

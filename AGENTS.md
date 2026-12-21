@@ -19,7 +19,7 @@ for scopes, ownership, validation and commit rules. Read
 
 - `cmd/{tt,tt-ctl,tt-agent,upgrade-agent-v5}`: startup wiring only.
 - `internal/model`, `api`, `capability`, `backup`, `guestconfig`, `sshboot`,
-  `auth`, `runcmd`: shared, platform-independent behavior.
+  `command`, `commandline`, `auth`, `runcmd`: shared, platform-independent behavior.
 - `internal/engine`, `netcfg`, `storage`: host-side implementations, selected by
   host OS at runtime.
 - `internal/agent`, `internal/ctl`, `internal/cli`: the three components.
