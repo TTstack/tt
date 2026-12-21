@@ -44,6 +44,7 @@ put pathspecs after `--`. Do not splice unchecked arguments into shell commands.
 |---|---|
 | Empty | `git diff HEAD` plus intended untracked files listed by `git ls-files --others --exclude-standard` |
 | Positive integer `N` | `git diff HEAD~N`: the last N first-parent commits plus uncommitted changes |
+| Commit sha | `git diff <sha>`: everything after that commit plus uncommitted changes; the commit must be an ancestor of `HEAD` |
 | `all` | Tracked-file inventory from `git ls-files`; report any relevant untracked work separately |
 
 For a count, `git rev-list --first-parent --count HEAD` gives the available
@@ -51,10 +52,10 @@ history; `N` is valid when `1 ≤ N ≤` that count. When `N` equals the count,
 compare against the empty tree only if the oldest commit is genuinely
 parentless; a truncated clone leaves a shallow boundary that still records a
 parent, so stop and report instead of widening the diff to every file. When `N`
-exceeds the count, the scope is invalid, or the default selection has no
+exceeds the count, a sha is not an ancestor of `HEAD`, the scope is invalid, or the default selection has no
 changes, stop before review work without substituting, clamping, or broadening
 scope, and report the rejection evidence, valid scopes, and that no findings
-were produced. Reject multiple scopes, revision names, ranges, and unknown
+were produced. Reject multiple scopes, branch or tag names, ranges, and unknown
 flags.
 
 For historical scopes, verify findings against the current code before recording
