@@ -16,14 +16,14 @@ selection for these workflows, following the
 | Invocation | Default scope | Writes | Local commits |
 |---|---|---|---|
 | [`$x-review`](../.agents/skills/x-review/SKILL.md) | Latest commit | `docs/audit.md` incrementally by category (security last) | No |
-| [`$x-fix`](../.agents/skills/x-fix/SKILL.md) | Current audit Open entries | Verified fixes and dispositions by category | One per root cause |
-| [`$x-commit [pathspecs]`](../.agents/skills/x-commit/SKILL.md) | Intended worktree changes | Staging and any outstanding audit entries | One per root-cause unit |
-| [`$x-overhaul [scope]`](../.agents/skills/x-overhaul/SKILL.md) | Latest commit | `$x-tidy-docs` → `$x-review` → `$x-fix` → `$x-commit` | Per root cause / unit |
+| [`$x-fix`](../.agents/skills/x-fix/SKILL.md) | Audit Open entries, findings, or owned units | Verified fixes, dispositions, and owned units | One per root cause / unit |
+| [`$x-bump-version`](../.agents/skills/x-bump-version/SKILL.md) | Optional scope or explicit target | Version bump only (when owed / requested) | At most one bump commit |
+| [`$x-overhaul [scope]`](../.agents/skills/x-overhaul/SKILL.md) | Latest commit | `$x-tidy-docs` → `$x-review` → `$x-fix` → `$x-bump-version` | Per root cause / unit |
 | [`$x-tidy-docs [paths]`](../.agents/skills/x-tidy-docs/SKILL.md) | All tracked docs | Documentation and skill metadata only | One per validated topic |
 | [`$x-tidy-code [paths]`](../.agents/skills/x-tidy-code/SKILL.md) | Whole workspace | Behavior-preserving deduplication only | One per validated cluster |
 
 For example, `$x-review worktree` reviews pending changes. `$x-review 3` reports
-regressions introduced in the last three first-parent commits. `$x-commit internal/ctl docs/compatibility.md` reviews and commits
+regressions introduced in the last three first-parent commits. `$x-fix internal/ctl docs/compatibility.md` repairs and commits
 intended changes matching those paths. `$x-overhaul all` is a whole-repository
 review and repair, not permission for unrelated refactoring or new features.
 
@@ -149,7 +149,7 @@ reuse. A timeout is not permission to rerun destructive cleanup.
 ## Atomic local commits
 
 This section applies only when committing is authorized by the user or by an
-explicit `x-fix`, `x-commit`, `x-tidy-docs`, `x-tidy-code` or `x-overhaul` invocation.
+explicit `x-fix`, `x-bump-version`, `x-tidy-docs`, `x-tidy-code` or `x-overhaul` invocation.
 
 1. One independent issue/root cause per commit, including its regression, contract
    docs and audit update. Bundle multiple symptoms only when they share that
