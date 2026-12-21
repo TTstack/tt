@@ -18,7 +18,7 @@ selection for these workflows, following the
 | [`$x-review`](../.agents/skills/x-review/SKILL.md) | Latest commit | `docs/audit.md` incrementally by category (security last) | No |
 | [`$x-fix`](../.agents/skills/x-fix/SKILL.md) | Current audit Open entries | Verified fixes and dispositions by category | One per root cause |
 | [`$x-commit [pathspecs]`](../.agents/skills/x-commit/SKILL.md) | Intended worktree changes | Staging and any outstanding audit entries | One per root-cause unit |
-| [`$x-overhaul [scope]`](../.agents/skills/x-overhaul/SKILL.md) | Latest commit | In-scope fixes and audit by category (security last) | One per root cause |
+| [`$x-overhaul [scope]`](../.agents/skills/x-overhaul/SKILL.md) | Latest commit | `$x-tidy-docs` → `$x-review` → `$x-fix` → `$x-commit` | Per root cause / unit |
 | [`$x-tidy-docs [paths]`](../.agents/skills/x-tidy-docs/SKILL.md) | All tracked docs | Documentation and skill metadata only | One per validated topic |
 | [`$x-tidy-code [paths]`](../.agents/skills/x-tidy-code/SKILL.md) | Whole workspace | Behavior-preserving deduplication only | One per validated cluster |
 
