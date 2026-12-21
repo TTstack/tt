@@ -217,7 +217,8 @@ CREATE INDEX idx_vms_host ON vms(host_id);
 - `_meta.schema_version` = `9`; a database with a **higher** version refuses to
   open with the "upgrade TTstack first" error; `current < 5` runs the backup
   migration (materialize a default `backup` object with a fresh UUID `revision`
-  only where the key is absent, preserving existing values and unknown fields).
+  only where the key is absent, preserving existing values and unknown fields),
+  and `current < 6` through `< 9` run the optional-extension migrations in §10–14.
   Parse each row as a JSON object, not a fully validated VM. An unparsable or
   non-object row aborts the transaction and leaves the version untouched.
 - Pragmas: `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`,
@@ -344,7 +345,7 @@ at the API and filesystem boundary.
 | Undecodable controller rows | every recovery read drops them (phantom rows keep their last state) | replaced with offline/failed markers carrying an operator-facing error; an offline host marker with no address can be re-registered by its verified host ID, retaining tracked VMs and reservation floors | keep damaged records visible and allow recovery without detaching their VMs |
 | Guest-config admission | 32-file/64 KiB limit judged without the managed SSH seed at admission and with it at runtime | the seed-inclusive payload is judged at admission, matching the documented limit text | one Firecracker + SSH shape now fails earlier with a clear 400 instead of a runtime VM failure |
 | Deploy diagnostics for missing binaries | `run 'cargo build --release'` | `run 'make release'` in local and distributed deployment, checked per deployed role | Go build instructions; agents-only deployments need no controller binaries |
-| FreeBSD experimental label | bhyve and Jail combinations set `experimental` to true; CLI, help, dashboard and the agent startup warning call FreeBSD experimental | the JSON field remains, and Go emits `false`; platform stays `freebsd`; human text says validated only on FreeBSD 15.x; the startup warning is not printed | native Jail, bhyve file and bhyve zvol ran on FreeBSD 15.1; other FreeBSD releases are not claimed |
+| FreeBSD experimental label | bhyve and Jail combinations set `experimental` to true; CLI, help, dashboard and the agent startup warning call FreeBSD experimental | the JSON field remains, and Go emits `false`; platform stays `freebsd`; human text says validated only on FreeBSD 15.x; the startup warning is not printed (dashboard asset SHA-256 `c8fc3bdc56d800a2630b3f0f8da52c7e622f285825329c20f202e3abab85366f`, vs pinned Rust `d88d6227bb3cab8988843bc0da098f92303043b053295b4b1c9c5090b319fb96`) | native Jail, bhyve file and bhyve zvol ran on FreeBSD 15.1; other FreeBSD releases are not claimed |
 
 Native phase-4 HTTP observation established that `ruc::Error::to_string()` can
 include a timestamp, process ID, ANSI styling and source location inside the
