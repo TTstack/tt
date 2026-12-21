@@ -15,16 +15,16 @@ selection for these workflows, following the
 
 | Invocation | Default scope | Writes | Local commits |
 |---|---|---|---|
-| [`$x-review`](../.agents/skills/x-review/SKILL.md) | Latest commit | `$x-review-audit` → `$x-review-record` | One registry-only commit |
-| [`$x-review-audit`](../.agents/skills/x-review-audit/SKILL.md) | Latest commit | Nothing (read-only structured report, security last) | No |
+| [`$x-review`](../.agents/skills/x-review/SKILL.md) | Uncommitted changes (`git diff HEAD`) | `$x-review-audit` → `$x-review-record` | One registry-only commit |
+| [`$x-review-audit`](../.agents/skills/x-review-audit/SKILL.md) | Uncommitted changes (`git diff HEAD`) | Nothing (read-only structured report, security last) | No |
 | [`$x-review-record`](../.agents/skills/x-review-record/SKILL.md) | `$x-review-audit` report | `docs/audit.md` only | One registry-only commit |
 | [`$x-fix`](../.agents/skills/x-fix/SKILL.md) | Audit Open entries, findings, or owned units | Verified fixes, dispositions, and owned units | One per root cause / unit |
 | [`$x-bump-version`](../.agents/skills/x-bump-version/SKILL.md) | Optional scope or explicit target | Version bump only (when owed / requested) | At most one bump commit |
-| [`$x-overhaul [scope]`](../.agents/skills/x-overhaul/SKILL.md) | Latest commit | `$x-tidy` → `$x-review-audit` → `$x-fix` → `$x-review-record` → `$x-bump-version` | Per root cause / unit |
+| [`$x-overhaul [scope]`](../.agents/skills/x-overhaul/SKILL.md) | Uncommitted changes (`git diff HEAD`) | `$x-tidy` → `$x-review-audit` → `$x-fix` → `$x-review-record` → `$x-bump-version` | Per root cause / unit |
 | [`$x-tidy [docs\|code] [paths]`](../.agents/skills/x-tidy/SKILL.md) | Whole repository | Verified docs and provably safe code duplicates | One per validated unit |
 
-For example, `$x-review worktree` reviews pending changes. `$x-review 3` reports
-regressions introduced in the last three first-parent commits. `$x-fix internal/ctl docs/compatibility.md` repairs and commits
+For example, `$x-review` reviews pending changes (`git diff HEAD`). `$x-review 3`
+reviews the last three first-parent commits plus pending changes (`git diff HEAD~3`). `$x-fix internal/ctl docs/compatibility.md` repairs and commits
 intended changes matching those paths. `$x-overhaul all` is a whole-repository
 review and repair, not permission for unrelated refactoring or new features.
 
@@ -42,27 +42,20 @@ put pathspecs after `--`. Do not splice unchecked arguments into shell commands.
 
 | Input | Reviewed content |
 |---|---|
-| Empty | `HEAD` versus its first parent; a root commit versus the empty tree |
-| Positive integer `N` | Last N first-parent commits compared with the parent of the oldest selected commit, or the empty tree if that commit is genuinely parentless |
-| `staged` | Index diff, preserving existing staged/unstaged boundaries |
-| `worktree` | `git diff HEAD` plus intended untracked files listed by `git ls-files --others --exclude-standard` |
+| Empty | `git diff HEAD` plus intended untracked files listed by `git ls-files --others --exclude-standard` |
+| Positive integer `N` | `git diff HEAD~N`: the last N first-parent commits plus uncommitted changes |
 | `all` | Tracked-file inventory from `git ls-files`; report any relevant untracked work separately |
-| Commit | That commit versus its first parent; a root commit versus the empty tree |
-| `A..B` | Commits in `git log A..B` and endpoint diff `git diff A B` |
 
-`A..B` uses those endpoints consistently; do not silently substitute the
-merge-base diff `A...B`. A merge commit is reviewed against its first parent,
-with other parents inspected when needed to explain resolution behavior. For a
-count, `git rev-list --first-parent --count HEAD` gives the available history;
-`N` is valid when `1 ≤ N ≤` that count. When `N` equals the count, compare
-against the empty tree only if the oldest selected commit is genuinely
+For a count, `git rev-list --first-parent --count HEAD` gives the available
+history; `N` is valid when `1 ≤ N ≤` that count. When `N` equals the count,
+compare against the empty tree only if the oldest commit is genuinely
 parentless; a truncated clone leaves a shallow boundary that still records a
 parent, so stop and report instead of widening the diff to every file. When `N`
-exceeds the count or any requested scope is invalid or ambiguous, stop before
-review work without substituting, clamping, or broadening scope, and report the
-rejection evidence, valid scopes, and that no findings were produced. An
-all-digit token is a count unless it also resolves to a commit, in which case
-clarify. Reject multiple scopes and unknown flags.
+exceeds the count, the scope is invalid, or the default selection has no
+changes, stop before review work without substituting, clamping, or broadening
+scope, and report the rejection evidence, valid scopes, and that no findings
+were produced. Reject multiple scopes, revision names, ranges, and unknown
+flags.
 
 For historical scopes, verify findings against the current code before recording
 or fixing them. Do not check out an old revision over a dirty worktree. Related
