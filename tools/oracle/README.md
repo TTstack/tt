@@ -89,6 +89,13 @@ tree. `python3 capture-cli-output.py PINNED_TT_BINARY WIRE_FIXTURE` emits the 24
 synthetic loopback output/request cases in `internal/cli/testdata/output-rust.json`.
 Both use the freshly built binary at the pinned revision. The output capture
 starts no guests and performs no deployment, image download or host mutation.
+`cli-service-smoke.py PREPARED_NATIVE_TEST_ROOT` runs both CLIs against all four
+Go/Rust controller-agent pairings; see the
+[CLI validation record](../../docs/validation/cli-2026-09-30.md).
+
+The `*-export.rs` fragments and `prepare-engines.go` in this directory are
+internal helpers appended or invoked by the `../build-*-oracle.sh` and
+`../generate-fixtures.sh` wrapper scripts.
 
 ## Optional recovery upgrade boundary
 

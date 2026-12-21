@@ -85,6 +85,17 @@ verified file-backed `images/alpine-cloud`. If using another lab root, replace
 the default path in the three lab helpers before launching them. This harness
 does not require Rust binaries or `native_request.py`.
 
+Optional-protocol harnesses in this directory (each owned normatively by the
+linked section of `docs/compatibility.md`):
+
+| Harness | Normative section |
+|---|---|
+| `stop-policy.py` | [§11 Per-call stop policy](../../docs/compatibility.md#11-per-call-stop-policy-optional-extension) |
+| `volumes.py` | [§12 Persistent disks and immutable volume checkpoints](../../docs/compatibility.md#12-persistent-disks-and-immutable-volume-checkpoints-optional-extension) |
+| `recovery.py` | [§13 Complete workspace recovery manifests](../../docs/compatibility.md#13-complete-workspace-recovery-manifests-optional-extension) |
+| `archive.py` | [§14 Portable disk archives and image cache](../../docs/compatibility.md#14-portable-disk-archives-and-image-cache-optional-extension) |
+| `epoch.py` | [§15 External control epochs and physical recovery evidence](../../docs/compatibility.md#15-external-control-epochs-and-physical-recovery-evidence-optional-extension) |
+
 The checks cover frozen inventory paging, changed-inventory refusal, durable
 quarantine capacity, explicit enrollment without workload adoption, epoch refusal,
 the distinction between controller quiescence and host physical fencing, and
