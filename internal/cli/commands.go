@@ -99,6 +99,16 @@ func expiryLabel(expires, now uint64) string {
 }
 func (a *application) networkCommand(c *Client, p parsed) error {
 	switch p.path {
+	case "host show", "host remove", "host detach":
+		if err := model.ValidateName(p.argument, "host_id"); err != nil {
+			return err
+		}
+	case "env show", "env delete", "env stop", "env start":
+		if err := model.ValidateName(p.argument, "environment"); err != nil {
+			return err
+		}
+	}
+	switch p.path {
 	case "status":
 		status, err := fetch[api.FleetStatus](a.ctx, c, "GET", "/api/status", nil)
 		if err != nil {

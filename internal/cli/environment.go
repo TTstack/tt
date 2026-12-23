@@ -58,6 +58,9 @@ func readSSHKeys(values []string) (model.List[string], error) {
 	return keys, nil
 }
 func (a *application) createEnvironment(c *Client, p parsed) error {
+	if err := model.ValidateName(p.argument, "environment"); err != nil {
+		return err
+	}
 	engine, err := model.ParseEngine(p.value("engine"))
 	if err != nil {
 		return err

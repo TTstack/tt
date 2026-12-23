@@ -83,6 +83,86 @@ func TestLegacyHostCannotReceiveManagedDiskOptions(t *testing.T) {
 		t.Fatal("newer storage protocol accepted")
 	}
 }
+func TestDefinitiveVolumeGrowthRefusalReleasesTheClaim(t *testing.T) {
+	ctx := context.Background()
+	volume := model.Volume{ID: "disk-g1", HostID: "host", Owner: "owner", Generation: 1, Revision: 1, SizeMiB: 10, Format: "raw", State: "attached", Phase: "ready", AttachedTo: "vm", Role: "data"}
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "PATCH" {
+			t.Errorf("method %s", r.Method)
+		}
+		api.WriteJSON(w, 409, api.Resp[model.Volume]{Failure: &api.BoundaryError{Class: "state", Code: "workspace_not_stopped", Message: "disk operations require a stopped VM"}})
+	}))
+	defer agent.Close()
+	server := newServer(testDB(t), nil)
+	host := managedHost()
+	host.Addr = strings.TrimPrefix(agent.URL, "http://")
+	host.Resource.DiskTotal = 1000
+	host.Resource.DiskUsed = volume.ReservedMiB()
+	if err := server.db.PutHost(ctx, &host); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.db.PutVolume(ctx, &volume); err != nil {
+		t.Fatal(err)
+	}
+	target := uint32(20)
+	observed, failure := server.mutateVolume(ctx, volume.ID, "PATCH", "", model.VolumeUpdate{SizeMiB: &target})
+	if failure == nil || failure.Failure == nil || failure.Failure.Code != "workspace_not_stopped" || failure.Status != 409 {
+		t.Fatal(observed, failure)
+	}
+	stored, err := server.db.GetVolume(ctx, volume.ID)
+	if err != nil || stored.SizeMiB != 10 || stored.PendingSizeMiB != 0 || stored.State != "attached" {
+		t.Fatal(stored, err)
+	}
+	refreshed, err := server.db.GetHost(ctx, host.ID)
+	if err != nil || refreshed.Resource.DiskUsed != volume.ReservedMiB() {
+		t.Fatal(refreshed.Resource.DiskUsed, err)
+	}
+	revision := server.revision.Load()
+	if err = server.applySnapshot(ctx, host.ID, hostSnapshot{info: api.AgentInfo{HostID: host.ID, Storage: model.File, Engines: model.List[model.Engine]{model.Qemu}, Resource: model.Resource{DiskTotal: 1000, DiskUsed: volume.ReservedMiB()}}}, &revision, nil); err != nil {
+		t.Fatal(err)
+	}
+	refreshed, err = server.db.GetHost(ctx, host.ID)
+	if err != nil || refreshed.Resource.DiskUsed != volume.ReservedMiB() {
+		t.Fatal("refresh kept the refused growth", refreshed.Resource.DiskUsed, err)
+	}
+	stored, err = server.db.GetVolume(ctx, volume.ID)
+	if err != nil || stored.State != "attached" || stored.PendingSizeMiB != 0 {
+		t.Fatal(stored, err)
+	}
+}
+
+func TestUnknownVolumeGrowthFailureKeepsTheClaim(t *testing.T) {
+	ctx := context.Background()
+	volume := model.Volume{ID: "disk-g1", HostID: "host", Owner: "owner", Generation: 1, Revision: 1, SizeMiB: 10, Format: "raw", State: "ready", Phase: "ready"}
+	agent := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	server := newServer(testDB(t), nil)
+	host := managedHost()
+	host.Addr = strings.TrimPrefix(agent.URL, "http://")
+	host.Resource.DiskTotal = 1000
+	host.Resource.DiskUsed = volume.ReservedMiB()
+	if err := server.db.PutHost(ctx, &host); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.db.PutVolume(ctx, &volume); err != nil {
+		t.Fatal(err)
+	}
+	agent.Close()
+	target := uint32(20)
+	if _, failure := server.mutateVolume(ctx, volume.ID, "PATCH", "", model.VolumeUpdate{SizeMiB: &target}); failure == nil || failure.Failure != nil {
+		t.Fatal(failure)
+	}
+	stored, err := server.db.GetVolume(ctx, volume.ID)
+	grown := volume
+	grown.SizeMiB = target
+	if err != nil || stored.SizeMiB != target || stored.PendingSizeMiB != target || stored.State != "growing" {
+		t.Fatal(stored, err)
+	}
+	refreshed, err := server.db.GetHost(ctx, host.ID)
+	if err != nil || refreshed.Resource.DiskUsed != volume.ReservedMiB()+grown.ReservedMiB()-volume.ReservedMiB() {
+		t.Fatal(refreshed.Resource.DiskUsed, err)
+	}
+}
+
 func TestDiskObservationCannotEraseUnsettledGrowthReservation(t *testing.T) {
 	known := model.Volume{ID: "disk-g1", HostID: "host", Owner: "owner", Generation: 1, Revision: 1, SizeMiB: 3, PendingSizeMiB: 3, Format: "raw", State: "growing", Phase: "growing"}
 	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -21,22 +21,24 @@ import (
 )
 
 type mockAgent struct {
-	mu           sync.Mutex
-	vms          []model.Vm
-	caps         []string
-	resource     model.Resource
-	failDelete   bool
-	failAction   bool
-	rejectResize bool
-	loseCreate   bool
-	loseResize   bool
-	creates      atomic.Int32
-	resizes      atomic.Int32
-	beforeInfo   func()
-	beforeStart  func()
-	beforeDelete func()
-	beforeCreate func(api.CreateVmReq)
-	beforeResize func()
+	mu            sync.Mutex
+	vms           []model.Vm
+	caps          []string
+	resource      model.Resource
+	failDelete    bool
+	failAction    bool
+	rejectResize  bool
+	resizeRefusal *api.BoundaryError
+	reportedDisk  uint32
+	loseCreate    bool
+	loseResize    bool
+	creates       atomic.Int32
+	resizes       atomic.Int32
+	beforeInfo    func()
+	beforeStart   func()
+	beforeDelete  func()
+	beforeCreate  func(api.CreateVmReq)
+	beforeResize  func()
 }
 
 func (m *mockAgent) handler() http.Handler {
@@ -66,6 +68,7 @@ func (m *mockAgent) infoHTTP(w http.ResponseWriter, r *http.Request) {
 	for _, vm := range m.vms {
 		resource.Account(vm)
 	}
+	resource.DiskUsed = model.SatAdd(resource.DiskUsed, m.reportedDisk)
 	engines := model.List[model.Engine]{model.Qemu, model.Firecracker}
 	report := capability.FromProbes(model.File, engines, m.caps, true, nil)
 	api.WriteJSON(w, 200, api.Success(api.AgentInfo{HostID: "host", Resource: resource, Storage: model.File, Engines: engines, Images: model.List[string]{"ubuntu"}, ImageSizes: model.Map[string, uint32]{"ubuntu": 16}, Capabilities: m.caps, CapabilityReport: &report}))
@@ -158,6 +161,10 @@ func (m *mockAgent) resizeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.resizeRefusal != nil {
+		api.WriteJSON(w, m.resizeRefusal.Status(), api.Resp[model.Unit]{Failure: m.resizeRefusal})
+		return
+	}
 	if m.rejectResize {
 		api.WriteJSON(w, 409, api.Failure[model.Unit]("injected resize rejection"))
 		return
@@ -326,6 +333,85 @@ func TestResizeRecoversLostReplyAndPreservesRecordedTarget(t *testing.T) {
 	confirmed, apiErr := s.resizeVM(context.Background(), "vm", target)
 	if apiErr != nil || confirmed.CPU != 2 || confirmed.Disk != 32 {
 		t.Fatal(confirmed, apiErr)
+	}
+}
+
+func TestManagedRootResizeChargesOnlyTheVolumeDelta(t *testing.T) {
+	s, m := controllerFixture(t)
+	ctx := context.Background()
+	vm := vmRecord("vm", "env", "host")
+	vm.State = model.VmStopped
+	vm.CPU = 1
+	vm.Mem = 128
+	vm.Disk = 128
+	vm.Options.RequestedDisk = 128
+	vm.Options.RootManaged = true
+	vm.Options.RootVolumeID = "root-g1"
+	vm.Options.RootDiskCharge = 0
+	env := envRecord("env")
+	env.VmIds = model.List[string]{vm.ID}
+	root := model.Volume{ID: "root-g1", HostID: "host", Owner: "env", Generation: 1, SizeMiB: 128, Engine: model.Qemu, Image: "ubuntu", Format: "qcow2", State: "attached", Phase: "ready", AttachedTo: vm.ID, AttachedEnv: env.ID, Role: "root"}
+	next := root
+	next.SizeMiB = 256
+	s.dbMu.Lock()
+	err := s.db.PutEnvironment(ctx, &env, []model.Vm{vm}, nil)
+	s.dbMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.db.PutVolume(ctx, &root); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.vms = []model.Vm{vm}
+	m.reportedDisk = root.ReservedMiB()
+	m.resource.DiskTotal = next.ReservedMiB()
+	m.beforeResize = func() {
+		m.reportedDisk = next.ReservedMiB()
+	}
+	m.mu.Unlock()
+	updated, apiErr := s.resizeVM(ctx, vm.ID, model.VmResources{CPU: 1, Mem: 128, Disk: 256})
+	if apiErr != nil || updated.PendingResources != nil || updated.Disk != 256 || m.resizes.Load() != 1 {
+		t.Fatal(updated, apiErr, m.resizes.Load())
+	}
+	stored, err := s.db.GetVolume(ctx, root.ID)
+	if err != nil || stored.SizeMiB != 256 || stored.PendingSizeMiB != 0 || stored.State != "attached" {
+		t.Fatal(stored, err)
+	}
+	host, err := s.db.GetHost(ctx, "host")
+	if err != nil || host.Resource.DiskUsed != next.ReservedMiB() {
+		t.Fatal(host.Resource.DiskUsed, next.ReservedMiB(), err)
+	}
+}
+
+func TestClassifiedResizeRefusalIsForwardedAndReleasesAFreshTarget(t *testing.T) {
+	s, m := controllerFixture(t)
+	seedController(t, s, m)
+	ctx := context.Background()
+	if err := s.changeEnvironment(ctx, "env", "stop"); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.resizeRefusal = &api.BoundaryError{Class: "state", Code: "checkpoint_busy", Message: "workspace checkpoint fences this disk"}
+	m.mu.Unlock()
+	_, apiErr := s.resizeVM(ctx, "vm", model.VmResources{CPU: 1, Mem: 128, Disk: 32})
+	if apiErr == nil || apiErr.Status != 409 || apiErr.Failure == nil || apiErr.Failure.Code != "checkpoint_busy" || apiErr.Failure.Class != "state" {
+		t.Fatal(apiErr)
+	}
+	stored, err := s.db.GetVM(ctx, "vm")
+	if err != nil || stored.PendingResources != nil || stored.Disk != 16 {
+		t.Fatal(stored, err)
+	}
+	m.mu.Lock()
+	m.resizeRefusal = &api.BoundaryError{Class: "transient", Code: "capacity_exceeded", Message: "insufficient disk capacity"}
+	m.mu.Unlock()
+	_, apiErr = s.resizeVM(ctx, "vm", model.VmResources{CPU: 1, Mem: 128, Disk: 32})
+	if apiErr == nil || apiErr.Status != 503 || apiErr.Failure == nil || apiErr.Failure.Code != "capacity_exceeded" {
+		t.Fatal(apiErr)
+	}
+	stored, err = s.db.GetVM(ctx, "vm")
+	if err != nil || stored.PendingResources == nil || stored.PendingResources.Disk != 32 {
+		t.Fatal(stored, err)
 	}
 }
 

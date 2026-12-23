@@ -276,6 +276,40 @@ func TestCheckpointFreezeFencesStartsGrowthAndIndependentSnapshots(t *testing.T)
 	}
 }
 
+func TestManagedRootResizeFitsWhenOnlyTheVolumeDeltaIsFree(t *testing.T) {
+	r, _, _ := managedFixture(t)
+	request := requestFixture()
+	request.EnvID = "workspace-g1"
+	request.DurableRoot = true
+	request.RootVolumeID = "root-g1"
+	request.InitialStopped = true
+	request.Disk = 128
+	ctx := managedContext(request.EnvID, 1)
+	if _, err := r.CreateVM(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	root, err := r.volume(ctx, request.RootVolumeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := model.Volume{Image: request.Image, SizeMiB: 256, State: root.State}
+	r.resource.DiskTotal = next.ReservedMiB()
+	target := model.VmResources{CPU: 1, Mem: 128, Disk: 256}
+	updated, err := r.ResizeVM(ctx, request.VmID, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err = r.volume(ctx, request.RootVolumeID)
+	if err != nil || root.SizeMiB != 256 || root.State != "attached" || updated.PendingResources != nil || updated.ReservedDisk() != 0 || r.resource.DiskUsed != next.ReservedMiB() {
+		t.Fatal(root, updated, r.resource.DiskUsed, next.ReservedMiB(), err)
+	}
+	pending := target
+	updated.PendingResources = &pending
+	if updated.ReservedDisk() != 0 {
+		t.Fatal("pending managed root kept a second disk reservation", updated.ReservedDisk())
+	}
+}
+
 func TestManagedRootResizeChargesTheVolume(t *testing.T) {
 	r, _, store := managedFixture(t)
 	request := requestFixture()
