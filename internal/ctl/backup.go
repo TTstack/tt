@@ -48,6 +48,9 @@ func decodeBackup(response *http.Response) (api.BackupView, *APIError) {
 	if err != nil {
 		return api.BackupView{}, apiError(502, "backup outcome unknown: invalid agent response: "+err.Error())
 	}
+	if result.Failure != nil {
+		return api.BackupView{}, internal(result.Failure)
+	}
 	if !successful(status) || !result.OK {
 		code := 502
 		if status >= 400 && status < 500 {

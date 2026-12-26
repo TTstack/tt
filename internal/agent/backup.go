@@ -35,6 +35,9 @@ func (r *Runtime) BackupView(ctx context.Context, id string) (api.BackupView, er
 	}
 	report := r.capabilityReport()
 	reason := capability.BackupUnsupported(vm.Engine, r.storage, r.backupUnsupported, &report)
+	if reason == nil && (vm.Options.RootManaged || len(vm.Options.DataVolumes) > 0) {
+		reason = stringPointer("backup unsupported: persistent volumes use volume or workspace checkpoints")
+	}
 	return api.BackupView{Vm: *vm, Enabled: r.backupEnabled, Supported: reason == nil, UnsupportedReason: reason}, nil
 }
 func (r *Runtime) BackupClaim(ctx context.Context, id string, request *model.BackupRequest) (BackupSetup, error) {
@@ -49,6 +52,9 @@ func (r *Runtime) BackupClaim(ctx context.Context, id string, request *model.Bac
 		}
 		if complete {
 			return BackupSetup{}, fmt.Errorf("completed backup operation")
+		}
+		if view.Vm.Options.RootManaged || len(view.Vm.Options.DataVolumes) > 0 {
+			return BackupSetup{}, fmt.Errorf("backup unsupported: persistent volumes use volume or workspace checkpoints")
 		}
 		if request.Action == model.BackupCreate && view.Vm.Backup.Pending == nil {
 			if !r.backupEnabled {

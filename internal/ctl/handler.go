@@ -192,6 +192,10 @@ func (s *Server) statusHTTP(w http.ResponseWriter, r *http.Request) {
 }
 func backupReply(w http.ResponseWriter, view api.BackupView, err *APIError) {
 	if err != nil {
+		if err.Failure != nil {
+			api.WriteJSON(w, err.Status, map[string]any{"ok": false, "failure": err.Failure})
+			return
+		}
 		api.WriteJSON(w, err.Status, api.Failure[model.Unit](err.Message))
 		return
 	}
@@ -214,7 +218,7 @@ func (s *Server) backupHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "DELETE" {
 		action = model.BackupDelete
 	}
-	view, err := s.backupMutation(s.workCtx, id, r.Header, action, nil)
+	view, err := s.backupMutation(command.CopyContext(s.workCtx, r.Context()), id, r.Header, action, nil)
 	backupReply(w, view, err)
 }
 func (s *Server) restoreHTTP(w http.ResponseWriter, r *http.Request) {
@@ -222,7 +226,7 @@ func (s *Server) restoreHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	view, err := s.backupMutation(s.workCtx, r.PathValue("id"), r.Header, model.BackupRestore, &body.Generation)
+	view, err := s.backupMutation(command.CopyContext(s.workCtx, r.Context()), r.PathValue("id"), r.Header, model.BackupRestore, &body.Generation)
 	backupReply(w, view, err)
 }
 func (s *Server) ExpireOnce(ctx context.Context) {

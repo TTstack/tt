@@ -278,3 +278,24 @@ func TestBackupSequenceExhaustionDoesNotPublishIntent(t *testing.T) {
 		t.Fatal(stored, err)
 	}
 }
+
+func TestLegacyBackupUnsupportedForManagedVolumeVMs(t *testing.T) {
+	r, _, _ := runtimeFixture(t)
+	ctx := context.Background()
+	r.backupEnabled = true
+	r.backupUnsupported = nil
+	vm := backupGuest()
+	vm.Options.RootManaged = true
+	vm.Options.RootVolumeID = "root-g1"
+	if err := saveVM(ctx, r.db.conn, &vm); err != nil {
+		t.Fatal(err)
+	}
+	view, err := r.BackupView(ctx, vm.ID)
+	if err != nil || view.Supported || view.UnsupportedReason == nil || !strings.Contains(*view.UnsupportedReason, "backup unsupported:") {
+		t.Fatalf("expected unsupported view for managed root VM, got %+v %v", view, err)
+	}
+	request := backupRequest(vm, model.BackupCreate)
+	if _, err := r.BackupClaim(ctx, vm.ID, &request); err == nil || !strings.Contains(err.Error(), "backup unsupported:") {
+		t.Fatalf("expected unsupported claim error for managed root VM, got %v", err)
+	}
+}

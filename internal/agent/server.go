@@ -282,6 +282,9 @@ func (s *Server) backupVM(w http.ResponseWriter, request *http.Request) {
 			return
 		}
 		reason := capability.BackupUnsupported(vm.Engine, s.info.Storage, s.backupUnsupported, s.info.CapabilityReport)
+		if reason == nil && (vm.Options.RootManaged || len(vm.Options.DataVolumes) > 0) {
+			reason = stringPointer("backup unsupported: persistent volumes use volume or workspace checkpoints")
+		}
 		backupReply(w, api.BackupView{Vm: *vm, Enabled: s.backupEnabled, Supported: reason == nil, UnsupportedReason: reason}, nil)
 		return
 	}

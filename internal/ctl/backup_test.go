@@ -211,3 +211,64 @@ func TestOldObservationsCannotEraseIntentOrRestoreCompletion(t *testing.T) {
 		t.Fatal("confirmed target retained as pending", merged)
 	}
 }
+
+func TestBackupHTTPForwardsCommandEnvelopeAndPreservesClassifiedFailure(t *testing.T) {
+	ctx := context.Background()
+	var forwarded string
+	returnFailure := false
+	vm := vmRecord("vm", "env-g1", "host")
+	vm.State = model.VmStopped
+	vm.Options.RequestedDisk = 16
+	vm.Disk = 16
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case "GET":
+			api.WriteJSON(w, 200, api.Success(api.BackupView{Vm: vm, Enabled: true, Supported: true}))
+		case "PUT":
+			forwarded = r.Header.Get("X-Compute-Command")
+			if returnFailure {
+				api.WriteJSON(w, 409, api.Resp[api.BackupView]{Failure: &api.BoundaryError{Class: "state", Code: "stale_fence", Message: "stale fence"}})
+				return
+			}
+			vm.Backup.Sequence++
+			vm.Backup.LastResult = &model.BackupReceipt{Request: model.BackupRequest{OperationID: r.Header.Get("Idempotency-Key"), ExpectedRevision: strings.Trim(r.Header.Get("If-Match"), `"`), Action: model.BackupCreate}, CompletedAt: 1}
+			api.WriteJSON(w, 200, api.Success(api.BackupView{Vm: vm, Enabled: true, Supported: true}))
+		default:
+			w.WriteHeader(405)
+		}
+	}))
+	defer agent.Close()
+	s := newServer(testDB(t), nil)
+	host := managedHost()
+	host.Addr = strings.TrimPrefix(agent.URL, "http://")
+	host.Capabilities = model.List[string]{capability.LegacyBackup, capability.LegacyBackupReflink}
+	env := envRecord("env-g1")
+	env.State = model.EnvStopped
+	env.VmIds = model.List[string]{vm.ID}
+	if err := s.db.PutHost(ctx, &host); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.PutEnvironment(ctx, &env, []model.Vm{vm}, nil); err != nil {
+		t.Fatal(err)
+	}
+	handler := s.Handler()
+	req := httptest.NewRequest("PUT", "/api/vms/vm/backup", nil)
+	req.Header.Set("Idempotency-Key", uuid.NewString())
+	req.Header.Set("If-Match", `"`+vm.Backup.Revision+`"`)
+	req.Header.Set("X-Compute-Command", `{"subject":"env-g1","generation":1,"token":1,"key":"bk1","fingerprint":"`+strings.Repeat("a", 64)+`"}`)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != 200 || !strings.Contains(forwarded, `"key":"bk1/vm"`) {
+		t.Fatalf("expected forwarded command envelope: code=%d forwarded=%q body=%s", w.Code, forwarded, w.Body.String())
+	}
+	returnFailure = true
+	req2 := httptest.NewRequest("PUT", "/api/vms/vm/backup", nil)
+	req2.Header.Set("Idempotency-Key", uuid.NewString())
+	req2.Header.Set("If-Match", `"`+vm.Backup.Revision+`"`)
+	req2.Header.Set("X-Compute-Command", `{"subject":"env-g1","generation":1,"token":2,"key":"bk2","fingerprint":"`+strings.Repeat("b", 64)+`"}`)
+	w2 := httptest.NewRecorder()
+	handler.ServeHTTP(w2, req2)
+	if w2.Code != 409 || !strings.Contains(w2.Body.String(), `"stale_fence"`) {
+		t.Fatalf("expected classified stale_fence preserved: code=%d body=%s", w2.Code, w2.Body.String())
+	}
+}
