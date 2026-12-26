@@ -166,7 +166,10 @@ func (r *Runtime) bindVolume(ctx context.Context, vm *model.Vm, v *model.Volume,
 	}
 	return tx.Commit()
 }
-func (r *Runtime) DetachVolume(ctx context.Context, id, vmID string) error {
+func (r *Runtime) DetachVolume(ctx context.Context, id string, binding model.VolumeBinding) error {
+	if binding.Role != "root" && binding.Role != "data" {
+		return diskError("terminal", "invalid_volume_role", "volume role must be root or data")
+	}
 	if err := r.archiveGuard(id); err != nil {
 		return err
 	}
@@ -177,15 +180,18 @@ func (r *Runtime) DetachVolume(ctx context.Context, id, vmID string) error {
 	if err != nil {
 		return err
 	}
-	vm, err := r.requireVM(ctx, vmID)
+	vm, err := r.requireVM(ctx, binding.VMID)
 	if err != nil {
 		return err
 	}
 	if v.AttachedTo == "" {
 		return nil
 	}
-	if v.AttachedTo != vmID {
+	if v.AttachedTo != binding.VMID {
 		return diskError("state", "volume_attached", "volume belongs to another VM")
+	}
+	if v.Role != binding.Role {
+		return diskError("terminal", "invalid_volume_role", "volume attachment role does not match")
 	}
 	if err = r.requireStoppedVolume(ctx, v); err != nil {
 		return err

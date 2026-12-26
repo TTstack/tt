@@ -452,3 +452,26 @@ func TestSnapshotAndFreezeRequireGenerationSuffix(t *testing.T) {
 		t.Fatalf("freeze accepted mismatched generation: %v", err)
 	}
 }
+
+func TestDetachVolumeValidatesRole(t *testing.T) {
+	r, _, _ := managedFixture(t)
+	ctx := managedContext("ws-g1", 1)
+	req := requestFixture()
+	req.EnvID = "ws-g1"
+	req.DurableRoot = true
+	req.RootVolumeID = "root-g1"
+	req.InitialStopped = true
+	vm, err := r.CreateVM(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var typed *api.BoundaryError
+	for _, bad := range []string{"", "bogus", "data"} {
+		if err := r.DetachVolume(ctx, req.RootVolumeID, model.VolumeBinding{VMID: vm.ID, Role: bad}); !errors.As(err, &typed) || typed.Code != "invalid_volume_role" {
+			t.Fatalf("detach accepted role %q: %v", bad, err)
+		}
+	}
+	if err := r.DetachVolume(ctx, req.RootVolumeID, model.VolumeBinding{VMID: vm.ID, Role: "root"}); err != nil {
+		t.Fatalf("detach with matching role failed: %v", err)
+	}
+}

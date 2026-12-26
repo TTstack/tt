@@ -186,7 +186,7 @@ func (s *Server) detachVolumeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err := mutate(s, func(ctx context.Context, runtime *Runtime) (model.Unit, error) {
-		return model.Unit{}, runtime.DetachVolume(command.CopyContext(ctx, r.Context()), r.PathValue("id"), binding.VMID)
+		return model.Unit{}, runtime.DetachVolume(command.CopyContext(ctx, r.Context()), r.PathValue("id"), binding)
 	})
 	actionReply(w, err)
 }
