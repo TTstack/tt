@@ -1,14 +1,27 @@
 package ctl
 
 import (
+	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/TTstack/tt/internal/api"
 	"github.com/TTstack/tt/internal/command"
 	"github.com/TTstack/tt/internal/model"
 )
+
+func validArchivePull(pull model.ArchivePull) bool {
+	if len(pull.SHA256) != 64 || strings.ToLower(pull.SHA256) != pull.SHA256 {
+		return false
+	}
+	if _, err := hex.DecodeString(pull.SHA256); err != nil {
+		return false
+	}
+	return pull.Bytes > 0 && pull.Bytes <= 1<<40 && pull.ExpandedMiB > 0 && pull.ExpandedMiB <= model.MaxVolumeMiB+model.ArchiveOverheadMiB
+}
 
 func archiveRoutes(s *Server) []api.Route {
 	return []api.Route{
@@ -76,7 +89,7 @@ func (s *Server) importArchiveHTTP(w http.ResponseWriter, r *http.Request) {
 	body.Spec.ID = r.PathValue("id")
 	body.Pull.ID = body.Spec.ID
 	envelope, _ := command.FromContext(ctx)
-	if envelope.Subject != body.Spec.ID || envelope.Generation != body.Spec.Generation || body.Spec.SizeMiB == 0 || body.Pull.ExpandedMiB < body.Spec.SizeMiB || len(body.Pull.SHA256) != 64 {
+	if envelope.Subject != body.Spec.ID || envelope.Generation != body.Spec.Generation || model.ValidateName(body.Spec.ID, "volume") != nil || !strings.HasSuffix(body.Spec.ID, fmt.Sprintf("-g%d", body.Spec.Generation)) || !validArchivePull(body.Pull) || body.Spec.SizeMiB == 0 || body.Spec.SizeMiB > model.MaxVolumeMiB || body.Pull.ExpandedMiB < body.Spec.SizeMiB || (body.Spec.Engine == "") != (body.Spec.Image == "") || (body.Spec.Engine != "" && body.Spec.Engine != model.Qemu && body.Spec.Engine != model.Firecracker) || (body.Spec.Image != "" && model.ValidateImage(body.Spec.Image, body.Spec.Engine) != nil) || body.Spec.FromSnapshot != "" {
 		returnIfDiskFailure(w, "invalid_archive")
 		return
 	}
@@ -177,8 +190,12 @@ func (s *Server) ensureArchiveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	body.Pull.ID = id
-	if id != "sha256-"+body.Pull.SHA256+"-g1" {
-		reply(w, map[string]any{}, diskAPIError("terminal", "invalid_archive", "image must be content addressed"), 200)
+	if id != "sha256-"+body.Pull.SHA256+"-g1" || !validArchivePull(body.Pull) {
+		reply(w, map[string]any{}, diskAPIError("terminal", "invalid_archive", "image must be content addressed with valid archive bounds"), 200)
+		return
+	}
+	if (body.Spec.Engine != "" || body.Spec.SizeMiB != 0) && ((body.Spec.Engine != model.Qemu && body.Spec.Engine != model.Firecracker) || body.Spec.SizeMiB == 0 || body.Spec.SizeMiB > model.MaxVolumeMiB || body.Spec.SizeMiB > body.Pull.ExpandedMiB) {
+		reply(w, map[string]any{}, diskAPIError("terminal", "invalid_archive", "invalid expected image profile"), 200)
 		return
 	}
 	plan, err := s.planImage(ctx, id, body, false)

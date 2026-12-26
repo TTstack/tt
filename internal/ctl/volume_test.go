@@ -405,3 +405,17 @@ func TestSnapshotAndRecoveryPointRequireGenerationSuffix(t *testing.T) {
 		t.Fatalf("createRecoveryPoint accepted mismatched generation: %+v", apiErr)
 	}
 }
+
+func TestRestoreRecoveryPointValidatesTargetAndResourcesBeforePersistingIntent(t *testing.T) {
+	ctx := context.Background()
+	s := newServer(testDB(t), nil)
+	zero := uint32(0)
+	rpCtx := command.WithContext(ctx, command.Envelope{Subject: "target-g1", Generation: 1, Token: 1, Key: "k", Fingerprint: strings.Repeat("a", 64)})
+	if _, apiErr := s.restoreRecoveryPoint(rpCtx, "target-g1", api.RestorePointRequest{PointID: "rp-g1", Owner: "o", CPU: &zero}); apiErr == nil || apiErr.Status != 400 {
+		t.Fatalf("expected 400 for zero cpu restore, got %+v", apiErr)
+	}
+	var count int
+	if err := s.db.q.QueryRowContext(ctx, "SELECT COUNT(*) FROM recovery_restores").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("invalid restore persisted intent: count=%d err=%v", count, err)
+	}
+}

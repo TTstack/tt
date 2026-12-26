@@ -109,3 +109,48 @@ func TestImageProfileRequiresNegotiatedCatalog(t *testing.T) {
 		t.Fatal("unknown image profile feature accepted")
 	}
 }
+
+func TestEnsureAndImportRejectInvalidInputsBeforePersistingPlans(t *testing.T) {
+	ctx := context.Background()
+	s := newServer(testDB(t), nil)
+	h := managedHost()
+	h.StorageFeatures.Archives = true
+	h.StorageFeatures.ImagePull = true
+	h.StorageFeatures.ImageCatalog = true
+	if err := s.db.PutHost(ctx, &h); err != nil {
+		t.Fatal(err)
+	}
+	handler := s.Handler()
+	digest := strings.Repeat("a", 64)
+	imgID := "sha256-" + digest + "-g1"
+	for _, body := range []string{
+		`{"pull":{"id":"` + imgID + `","sha256":"` + digest + `","bytes":0,"expanded_mib":96},"spec":{"id":"","generation":0,"size_mib":0,"retain":false}}`,
+		`{"pull":{"id":"` + imgID + `","sha256":"` + digest + `","bytes":100,"expanded_mib":96},"spec":{"id":"","generation":0,"size_mib":16,"retain":false}}`,
+	} {
+		req := httptest.NewRequest("POST", "/api/images/"+imgID+"/ensure", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Compute-Command", `{"subject":"`+imgID+`","generation":1,"token":1,"key":"k","fingerprint":"`+strings.Repeat("b", 64)+`"}`)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != 400 {
+			t.Fatalf("expected 400 for invalid ensure body %s, got %d %s", body, w.Code, w.Body.String())
+		}
+		plan, err := queryOne[imagePlan](ctx, s.db.q, "SELECT data FROM image_catalog WHERE id=?1", imgID)
+		if err != nil || plan != nil {
+			t.Fatalf("invalid ensure persisted image plan: %+v %v", plan, err)
+		}
+	}
+	volID := "imp-g1"
+	upper := strings.Repeat("A", 64)
+	req := httptest.NewRequest("POST", "/api/volumes/"+volID+"/import", strings.NewReader(`{"pull":{"id":"`+volID+`","sha256":"`+upper+`","bytes":100,"expanded_mib":16},"spec":{"id":"`+volID+`","generation":1,"size_mib":16,"retain":false}}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Compute-Command", `{"subject":"`+volID+`","generation":1,"token":1,"key":"k","fingerprint":"`+strings.Repeat("c", 64)+`"}`)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != 400 {
+		t.Fatalf("expected 400 for uppercase archive digest, got %d %s", w.Code, w.Body.String())
+	}
+	if vol, err := s.db.GetVolume(ctx, volID); err != nil || vol != nil {
+		t.Fatalf("invalid import persisted volume: %+v %v", vol, err)
+	}
+}

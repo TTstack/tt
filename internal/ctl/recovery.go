@@ -11,7 +11,9 @@ import (
 
 	"github.com/TTstack/tt/internal/api"
 	"github.com/TTstack/tt/internal/command"
+	"github.com/TTstack/tt/internal/guestconfig"
 	"github.com/TTstack/tt/internal/model"
+	"github.com/TTstack/tt/internal/sshboot"
 )
 
 func (d *DB) PutRecoveryPoint(ctx context.Context, p *model.RecoveryPoint) error {
@@ -95,8 +97,15 @@ func (s *Server) createRecoveryPoint(ctx context.Context, environment, id string
 			return model.RecoveryPoint{}, diskAPIError("state", "workspace_not_stopped", "recovery requires exactly one stopped VM")
 		}
 		vm := detail.VMs[0]
-		if !vm.Options.RootManaged {
+		if !vm.Options.RootManaged || vm.Options.RootVolumeID == "" {
 			return model.RecoveryPoint{}, diskAPIError("terminal", "unimplemented", "recovery requires persistent volumes")
+		}
+		host, failure := s.diskHost(ctx, vm.HostID)
+		if failure != nil {
+			return model.RecoveryPoint{}, failure
+		}
+		if !host.StorageFeatures.WorkspaceSnapshots {
+			return model.RecoveryPoint{}, diskAPIError("terminal", "unimplemented", "host does not negotiate workspace checkpoints")
 		}
 		point = &model.RecoveryPoint{ID: id, EnvironmentID: environment, Generation: envelope.Generation, HostID: vm.HostID, Owner: detail.Env.Owner, VM: vm, State: "creating", Phase: "freezing", CreatedAt: s.now(), Disks: []model.RecoveryDisk{}}
 		if failure = s.saveRecoveryPoint(ctx, point); failure != nil {
@@ -229,6 +238,15 @@ func (s *Server) restoreRecoveryPoint(ctx context.Context, target string, reques
 	if !ok || envelope.Subject != target {
 		return api.EnvDetail{}, diskAPIError("terminal", "missing_identity", "restore requires the new VM identity")
 	}
+	if model.ValidateName(target, "environment") != nil || !strings.HasSuffix(target, fmt.Sprintf("-g%d", envelope.Generation)) {
+		return api.EnvDetail{}, diskAPIError("terminal", "invalid_identity", "restore target must be a valid environment identity with matching generation")
+	}
+	if (request.CPU != nil && *request.CPU == 0) || (request.Mem != nil && *request.Mem == 0) {
+		return api.EnvDetail{}, diskAPIError("terminal", "invalid_request", "cpu and memory must be > 0 when specified")
+	}
+	if _, hasSeed := request.GuestConfig[sshboot.SeedFile]; hasSeed {
+		return api.EnvDetail{}, diskAPIError("terminal", "invalid_request", "reserved guest configuration filename")
+	}
 	raw, _ := json.Marshal(request)
 	sum := sha256.Sum256(raw)
 	hash := fmt.Sprintf("%x", sum)
@@ -246,6 +264,8 @@ func (s *Server) restoreRecoveryPoint(ctx context.Context, target string, reques
 				err = e
 			} else if existing != nil {
 				err = &api.BoundaryError{Class: "state", Code: "env_exists", Message: "restore requires a new environment"}
+			} else if e := guestconfig.Validate(point.VM.Engine, request.GuestConfig, point.VM.Options.IsolatedNetwork); e != nil {
+				err = &api.BoundaryError{Class: "terminal", Code: "invalid_request", Message: e.Error()}
 			} else {
 				intent = &restoreIntent{Target: target, Generation: envelope.Generation, Hash: hash, Point: *point, Request: request, Volumes: []model.VolumeSpec{}}
 				for index, disk := range point.Disks {
