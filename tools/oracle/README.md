@@ -90,7 +90,9 @@ synthetic loopback output/request cases in `internal/cli/testdata/output-rust.js
 Both use the freshly built binary at the pinned revision. The output capture
 starts no guests and performs no deployment, image download or host mutation.
 `cli-service-smoke.py PREPARED_NATIVE_TEST_ROOT` runs both CLIs against all four
-Go/Rust controller-agent pairings; see the
+Go/Rust controller-agent pairings by copying one seeded v6/v5 baseline DB
+directory per agent/pairing so Go v9/v10 forward migrations do not mutate state
+reopened by pinned Rust services; see the
 [CLI validation record](../../docs/validation/cli-2026-09-30.md).
 
 The `*-export.rs` fragments and `prepare-engines.go` in this directory are

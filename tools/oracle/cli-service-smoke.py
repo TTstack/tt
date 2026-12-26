@@ -1,4 +1,4 @@
-import contextlib,http.client,json,os,pathlib,socket,subprocess,sys,tempfile,time,uuid
+import contextlib,http.client,json,os,pathlib,shutil,socket,subprocess,sys,tempfile,time,uuid
 if len(sys.argv)!=2:raise SystemExit('usage: cli-service-smoke.py PREPARED_NATIVE_TEST_ROOT')
 root=pathlib.Path(sys.argv[1]);key=uuid.uuid4().hex
 reserve=socket.socket();reserve.bind(('127.0.0.1',9100));reserve.close()
@@ -27,16 +27,20 @@ def service(binary,args,port,ready):
   if p.returncode!=0:raise RuntimeError('service failed: '+err)
 with tempfile.TemporaryDirectory(prefix='controller-service-smoke-',dir=root) as directory:
  base=pathlib.Path(directory)
- for name in ['agent','ctl','images','runtime']:(base/name).mkdir(mode=0o700)
- subprocess.run([str(root/'rust-target/debug/examples/agent-db'),'create',str(base/'agent/agent.db')],check=True,stdout=subprocess.DEVNULL)
- subprocess.run([str(root/'rust-target/debug/examples/ctl-db'),'create',str(base/'ctl/ctl.db')],check=True,stdout=subprocess.DEVNULL)
+ for name in ['agent-seed','ctl-seed','images','runtime']:(base/name).mkdir(mode=0o700)
+ subprocess.run([str(root/'rust-target/debug/examples/agent-db'),'create',str(base/'agent-seed/agent.db')],check=True,stdout=subprocess.DEVNULL)
+ subprocess.run([str(root/'rust-target/debug/examples/ctl-db'),'create',str(base/'ctl-seed/ctl.db')],check=True,stdout=subprocess.DEVNULL)
  retained=None
- agent_args=['--listen','127.0.0.1:9100','--data-dir',str(base/'agent'),'--image-dir',str(base/'images'),'--runtime-dir',str(base/'runtime'),'--cpu-total','1','--mem-total','128','--disk-total','1024']
  for agent,label in [(root/'bin/tt-agent','Go agent'),(root/'rust-target/debug/tt-agent','Rust agent')]:
+  agent_dir=base/('agent-'+label.split()[0].lower())
+  shutil.copytree(base/'agent-seed',agent_dir)
+  agent_args=['--listen','127.0.0.1:9100','--data-dir',str(agent_dir),'--image-dir',str(base/'images'),'--runtime-dir',str(base/'runtime'),'--cpu-total','1','--mem-total','128','--disk-total','1024']
   with service(agent,agent_args,9100,'/api/info'):
    for controller,ctl_label in [(root/'bin/tt-ctl','Go controller'),(root/'rust-target/debug/tt-ctl','Rust controller')]:
     reserve=socket.socket();reserve.bind(('127.0.0.1',0));port=reserve.getsockname()[1];reserve.close()
-    args=['--listen',f'127.0.0.1:{port}','--data-dir',str(base/'ctl')]
+    ctl_dir=base/('ctl-'+label.split()[0].lower()+'-'+ctl_label.split()[0].lower())
+    shutil.copytree(base/'ctl-seed',ctl_dir)
+    args=['--listen',f'127.0.0.1:{port}','--data-dir',str(ctl_dir)]
     with service(controller,args,port,'/api/status'):
      deadline=time.monotonic()+20
      while True:
