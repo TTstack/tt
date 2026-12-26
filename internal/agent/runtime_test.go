@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -128,7 +129,11 @@ func runtimeFixture(t *testing.T) (*Runtime, *fakeEngine, *fakeStore) {
 	eng := &fakeEngine{state: model.VmStopped}
 	store := &fakeStore{size: 128 * 1024 * 1024}
 	root := t.TempDir()
-	r := &Runtime{hostID: "host", db: d, dbPath: dbPath, engines: []model.Engine{model.Qemu, model.Firecracker, model.Docker, model.Bhyve, model.Jail}, probedCapabilities: capability.LegacyAll, store: store, storage: model.File, imageDir: root + "/images", runtimeDir: root + "/runtime", runDir: root, resource: model.Resource{CPUTotal: 8, MemTotal: 4096, DiskTotal: 16384}, network: &fakeNetwork{tap: true}, portStart: 20000, portEnd: 20010, portAvailable: func(uint16) bool { return true }, engineFactory: func(model.Engine, *engine.ContainerRuntime) (engine.Engine, error) { return eng, nil }, backupRunning: map[string]bool{}, backupLocks: root, now: func() uint64 { return 1000 }}
+	procDir := filepath.Join(root, "proc")
+	if err := os.MkdirAll(procDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runtime{hostID: "host", db: d, dbPath: dbPath, engines: []model.Engine{model.Qemu, model.Firecracker, model.Docker, model.Bhyve, model.Jail}, probedCapabilities: capability.LegacyAll, store: store, storage: model.File, imageDir: root + "/images", runtimeDir: root + "/runtime", runDir: root, procRoot: procDir, resource: model.Resource{CPUTotal: 8, MemTotal: 4096, DiskTotal: 16384}, network: &fakeNetwork{tap: true}, portStart: 20000, portEnd: 20010, portAvailable: func(uint16) bool { return true }, engineFactory: func(model.Engine, *engine.ContainerRuntime) (engine.Engine, error) { return eng, nil }, backupRunning: map[string]bool{}, backupLocks: root, now: func() uint64 { return 1000 }}
 	return r, eng, store
 }
 func requestFixture() api.CreateVmReq {

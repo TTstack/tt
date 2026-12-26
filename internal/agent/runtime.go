@@ -58,6 +58,7 @@ type Runtime struct {
 	store                        storage.ImageStore
 	storage                      model.Storage
 	imageDir, runtimeDir, runDir string
+	procRoot                     string
 	resource                     model.Resource
 	network                      hostNetwork
 	networkReady                 bool

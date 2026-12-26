@@ -4,6 +4,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -70,5 +71,64 @@ func TestUnknownKernelDomainReadIsNotAnEmptyInventory(t *testing.T) {
 	}
 	if _, err := scopedProcesses(context.Background(), proc, ProcessScope{Roots: []string{t.TempDir()}, Cgroup: "ttscope-owned"}); err == nil {
 		t.Fatal("failed kernel identity read became absence")
+	}
+}
+
+func writeFakeProc(t *testing.T, proc string, pid int, cmdline, cgroup string) {
+	t.Helper()
+	directory := filepath.Join(proc, strconv.Itoa(pid))
+	if err := os.Mkdir(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "cmdline"), []byte(cmdline), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fields := make([]string, 20)
+	for i := range fields {
+		fields[i] = "0"
+	}
+	fields[0] = "S"
+	fields[19] = "1000"
+	if err := os.WriteFile(filepath.Join(directory, "stat"), []byte(strconv.Itoa(pid)+" (proc) "+strings.Join(fields, " ")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "cgroup"), []byte(cgroup), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestScopedProcessesSkipsOversizedUnownedCmdlineAndFailsClosedOnOwned(t *testing.T) {
+	root := t.TempDir()
+	proc := t.TempDir()
+	writeFakeProc(t, proc, 200, "/usr/bin/python3\x00"+strings.Repeat("a", 70000), "0::/other/service\n")
+	scope := ProcessScope{Roots: []string{root}, Cgroup: "ttscope-owned", ProcRoot: proc}
+	found, err := ScopedProcesses(context.Background(), scope)
+	if err != nil || len(found) != 0 {
+		t.Fatalf("unrelated oversized cmdline failed scan: %+v %v", found, err)
+	}
+	base := scope
+	base.ProcRoot = ""
+	withProc, err := json.Marshal(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutProc, err := json.Marshal(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(withProc) != string(withoutProc) {
+		t.Fatalf("ProcRoot leaked into ScopeDigest JSON: %s vs %s", withProc, withoutProc)
+	}
+
+	procQemu := t.TempDir()
+	writeFakeProc(t, procQemu, 201, "/usr/bin/qemu-system-x86_64\x00"+strings.Repeat("a", 70000), "0::/other/service\n")
+	if _, err := scopedProcesses(context.Background(), procQemu, ProcessScope{Roots: []string{root}, Cgroup: "ttscope-owned"}); err == nil {
+		t.Fatal("oversized qemu cmdline was silently skipped")
+	}
+
+	procCgroup := t.TempDir()
+	writeFakeProc(t, procCgroup, 202, "/usr/bin/python3\x00"+strings.Repeat("a", 70000), "0::/ttscope-owned/task\n")
+	if _, err := scopedProcesses(context.Background(), procCgroup, ProcessScope{Roots: []string{root}, Cgroup: "ttscope-owned"}); err == nil {
+		t.Fatal("oversized cmdline inside owned cgroup was silently skipped")
 	}
 }

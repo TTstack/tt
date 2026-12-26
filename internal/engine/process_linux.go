@@ -22,7 +22,7 @@ func hostProcesses() processes { return processes{root: "/proc"} }
 func (p processes) matches(pid uint32, marker string) (bool, error) {
 	dir := filepath.Join(p.root, strconv.FormatUint(uint64(pid), 10))
 	data, err := os.ReadFile(filepath.Join(dir, "cmdline"))
-	if os.IsNotExist(err) {
+	if isProcGone(err) {
 		return false, nil
 	}
 	if err != nil {
@@ -30,7 +30,7 @@ func (p processes) matches(pid uint32, marker string) (bool, error) {
 	}
 	if len(data) == 0 {
 		stat, err := os.ReadFile(filepath.Join(dir, "stat"))
-		if os.IsNotExist(err) {
+		if isProcGone(err) {
 			return false, nil
 		}
 		if err == nil && utf8.Valid(stat) {
@@ -81,7 +81,7 @@ func (p processes) recover(path string, markers []string) (uint32, error) {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(p.root, entry.Name(), "cmdline"))
-		if os.IsNotExist(err) {
+		if isProcGone(err) {
 			continue
 		}
 		if err != nil {

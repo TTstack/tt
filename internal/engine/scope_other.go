@@ -12,6 +12,7 @@ type ProcessScope struct {
 	Roots        []string
 	Dataset      string
 	Cgroup       string
+	ProcRoot     string `json:"-"`
 }
 
 func KernelBootIdentity() (string, error) {

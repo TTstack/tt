@@ -25,6 +25,7 @@ type ProcessScope struct {
 	Roots        []string
 	Dataset      string
 	Cgroup       string
+	ProcRoot     string `json:"-"`
 }
 
 func KernelBootIdentity() (string, error) {
@@ -63,6 +64,12 @@ type ProcessEvidence struct {
 const maxProcessEntries = 131072
 const maxOwnedProcesses = 4096
 
+var errProcessBudget = errors.New("process identity exceeds its budget")
+
+func isProcGone(err error) bool {
+	return os.IsNotExist(err) || errors.Is(err, unix.ESRCH)
+}
+
 func boundedProcessFile(path string) ([]byte, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -74,14 +81,45 @@ func boundedProcessFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	if len(data) > 65536 {
-		return nil, fmt.Errorf("process identity exceeds its budget")
+		return nil, errProcessBudget
 	}
 	return data, nil
 }
-func readProcessEvidence(root string, pid int) (ProcessEvidence, []string, error) {
+func readProcessCmdline(path string) ([]byte, bool, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 65537))
+	if err != nil {
+		return nil, false, err
+	}
+	if len(data) > 65536 {
+		return data[:65536], true, nil
+	}
+	return data, false, nil
+}
+func inScopeCgroup(procRoot string, pid int, cgroup string) (bool, error) {
+	if cgroup == "" {
+		return false, nil
+	}
+	raw, err := boundedProcessFile(filepath.Join(procRoot, strconv.Itoa(pid), "cgroup"))
+	if err != nil {
+		return false, err
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		_, path, ok := strings.Cut(line, "::")
+		if ok && (path == "/"+cgroup || strings.HasPrefix(path, "/"+cgroup+"/")) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+func readProcessEvidence(root string, pid int, scope ProcessScope, allowUnownedOversize bool) (ProcessEvidence, []string, error) {
 	evidence := ProcessEvidence{PID: pid}
 	directory := filepath.Join(root, strconv.Itoa(pid))
-	raw, err := boundedProcessFile(filepath.Join(directory, "cmdline"))
+	raw, overBudget, err := readProcessCmdline(filepath.Join(directory, "cmdline"))
 	if err != nil {
 		return evidence, nil, err
 	}
@@ -103,6 +141,26 @@ func readProcessEvidence(root string, pid int) (ProcessEvidence, []string, error
 	evidence.Start, err = strconv.ParseUint(fields[19], 10, 64)
 	if err != nil {
 		return evidence, nil, err
+	}
+	if overBudget {
+		if !allowUnownedOversize {
+			return evidence, nil, errProcessBudget
+		}
+		inCgroup, err := inScopeCgroup(root, pid, scope.Cgroup)
+		if isProcGone(err) {
+			return evidence, nil, os.ErrNotExist
+		}
+		if err != nil {
+			return evidence, nil, err
+		}
+		if inCgroup {
+			return evidence, nil, errProcessBudget
+		}
+		nul := bytes.IndexByte(raw, 0)
+		if nul <= 0 || processClass([]string{string(raw[:nul])}) != "" {
+			return evidence, nil, errProcessBudget
+		}
+		return evidence, nil, nil
 	}
 	if len(raw) == 0 {
 		return evidence, nil, nil
@@ -141,7 +199,7 @@ func seesScopeRoot(procRoot string, pid int, root string) (bool, error) {
 		return false, err
 	}
 	observed, err := os.Stat(filepath.Join(procRoot, strconv.Itoa(pid), "root", strings.TrimLeft(root, "/")))
-	if os.IsNotExist(err) {
+	if isProcGone(err) {
 		return false, nil
 	}
 	if err != nil {
@@ -150,20 +208,15 @@ func seesScopeRoot(procRoot string, pid int, root string) (bool, error) {
 	return os.SameFile(own, observed), nil
 }
 func ownedProcess(procRoot string, pid int, args []string, scope ProcessScope) (bool, error) {
-	if scope.Cgroup != "" {
-		raw, err := boundedProcessFile(filepath.Join(procRoot, strconv.Itoa(pid), "cgroup"))
-		if os.IsNotExist(err) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		for _, line := range strings.Split(string(raw), "\n") {
-			_, path, ok := strings.Cut(line, "::")
-			if ok && (path == "/"+scope.Cgroup || strings.HasPrefix(path, "/"+scope.Cgroup+"/")) {
-				return true, nil
-			}
-		}
+	inCgroup, err := inScopeCgroup(procRoot, pid, scope.Cgroup)
+	if isProcGone(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if inCgroup {
+		return true, nil
 	}
 	class := processClass(args)
 	if class == "" {
@@ -174,7 +227,7 @@ func ownedProcess(procRoot string, pid int, args []string, scope ProcessScope) (
 	}
 	if class == "firecracker" {
 		rootPath, err := os.Readlink(filepath.Join(procRoot, strconv.Itoa(pid), "root"))
-		if os.IsNotExist(err) {
+		if isProcGone(err) {
 			return false, nil
 		}
 		if err != nil {
@@ -186,6 +239,9 @@ func ownedProcess(procRoot string, pid int, args []string, scope ProcessScope) (
 				continue
 			}
 			observed, err := os.Stat(filepath.Join(procRoot, strconv.Itoa(pid), "root"))
+			if isProcGone(err) {
+				return false, nil
+			}
 			if err != nil {
 				return false, err
 			}
@@ -237,7 +293,11 @@ func ownedProcess(procRoot string, pid int, args []string, scope ProcessScope) (
 }
 
 func ScopedProcesses(ctx context.Context, scope ProcessScope) ([]ProcessEvidence, error) {
-	return scopedProcesses(ctx, "/proc", scope)
+	root := scope.ProcRoot
+	if root == "" {
+		root = "/proc"
+	}
+	return scopedProcesses(ctx, root, scope)
 }
 func scopedProcesses(ctx context.Context, root string, scope ProcessScope) ([]ProcessEvidence, error) {
 	directory, err := os.Open(root)
@@ -261,14 +321,17 @@ func scopedProcesses(ctx context.Context, root string, scope ProcessScope) ([]Pr
 			if scanned > maxProcessEntries {
 				return nil, fmt.Errorf("process inventory exceeds its budget")
 			}
-			evidence, args, err := readProcessEvidence(root, pid)
-			if os.IsNotExist(err) {
+			evidence, args, err := readProcessEvidence(root, pid, scope, true)
+			if isProcGone(err) {
 				continue
 			}
 			if err != nil {
 				return nil, err
 			}
 			owned, scopeErr := ownedProcess(root, pid, args, scope)
+			if isProcGone(scopeErr) {
+				continue
+			}
 			if scopeErr != nil {
 				return nil, scopeErr
 			}
@@ -303,14 +366,21 @@ func StopScopedProcess(ctx context.Context, evidence ProcessEvidence, scope Proc
 		return err
 	}
 	defer unix.Close(descriptor)
-	current, args, err := readProcessEvidence("/proc", evidence.PID)
-	if os.IsNotExist(err) {
+	root := scope.ProcRoot
+	if root == "" {
+		root = "/proc"
+	}
+	current, args, err := readProcessEvidence(root, evidence.PID, scope, false)
+	if isProcGone(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	owned, scopeErr := ownedProcess("/proc", evidence.PID, args, scope)
+	owned, scopeErr := ownedProcess(root, evidence.PID, args, scope)
+	if isProcGone(scopeErr) {
+		return nil
+	}
 	if scopeErr != nil {
 		return scopeErr
 	}

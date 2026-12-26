@@ -19,7 +19,7 @@ import (
 )
 
 func (r *Runtime) processScope(ctx context.Context) (engine.ProcessScope, error) {
-	scope := engine.ProcessScope{Cgroup: r.processDomain, Roots: []string{r.runDir, filepath.Dir(r.archiveDatabasePath(ctx))}}
+	scope := engine.ProcessScope{Cgroup: r.processDomain, ProcRoot: r.procRoot, Roots: []string{r.runDir, filepath.Dir(r.archiveDatabasePath(ctx))}}
 	if r.processDomain != "" {
 		boot, err := engine.KernelBootIdentity()
 		if err != nil {

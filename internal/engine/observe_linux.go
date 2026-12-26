@@ -21,7 +21,7 @@ import (
 
 func readObservationFile(path string, limit int64) ([]byte, bool, error) {
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if os.IsNotExist(err) {
+	if isProcGone(err) {
 		return nil, false, nil
 	}
 	if err != nil {
@@ -29,6 +29,9 @@ func readObservationFile(path string, limit int64) ([]byte, bool, error) {
 	}
 	defer file.Close()
 	info, err := file.Stat()
+	if isProcGone(err) {
+		return nil, false, nil
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -36,6 +39,9 @@ func readObservationFile(path string, limit int64) ([]byte, bool, error) {
 		return nil, false, fmt.Errorf("observation file exceeds its declared shape")
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if isProcGone(err) {
+		return nil, false, nil
+	}
 	if err != nil {
 		return nil, false, err
 	}
