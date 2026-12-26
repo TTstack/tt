@@ -344,3 +344,65 @@ func TestImportedContentRootBootPlanDoesNotRequireTheSourceCache(t *testing.T) {
 		t.Fatal("verified root depended on an absent source image cache", vm, err)
 	}
 }
+
+func TestExportArchiveRejectsSymlinkAndSizeMismatch(t *testing.T) {
+	s, _, _ := serverFixture(t)
+	s.runtime.store = storage.FileStore{}
+	if err := os.MkdirAll(s.runtime.runtimeDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	secret := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secret, make([]byte, 1<<20), 0600); err != nil {
+		t.Fatal(err)
+	}
+	symID := "sym-raw-g1"
+	if err := saveDisk(ctx, s.runtime.db.conn, "volumes", symID, model.Volume{ID: symID, Owner: "owner", HostID: s.runtime.hostID, Generation: 1, SizeMiB: 1, Format: "raw", State: "ready", Phase: "ready", CreatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, s.runtime.volumePath(symID)); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(s.Handler(nil))
+	defer server.Close()
+	resp, err := server.Client().Get(server.URL + "/api/volumes/" + symID + "/archive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode == 200 {
+		t.Fatal("archive export followed symlinked raw volume")
+	}
+
+	fcID := "sym-fc-g1"
+	fcDir := s.runtime.volumePath(fcID)
+	if err := os.MkdirAll(fcDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fcDir, "vmlinux"), []byte("kernel"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fcDir, "rootfs.ext4"), make([]byte, 1<<20), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(fcDir, "guest-config.ext4")); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveDisk(ctx, s.runtime.db.conn, "volumes", fcID, model.Volume{ID: fcID, Owner: "owner", HostID: s.runtime.hostID, Generation: 1, SizeMiB: 1, Engine: model.Firecracker, Image: "img", Format: "raw", State: "ready", Phase: "ready", CreatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.runtime.openArchive(ctx, fcID); err == nil {
+		t.Fatal("archive export followed symlinked guest-config.ext4")
+	}
+
+	shortID := "short-raw-g1"
+	if err := saveDisk(ctx, s.runtime.db.conn, "volumes", shortID, model.Volume{ID: shortID, Owner: "owner", HostID: s.runtime.hostID, Generation: 1, SizeMiB: 1, Format: "raw", State: "ready", Phase: "ready", CreatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.runtime.volumePath(shortID), []byte("short"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.runtime.openArchive(ctx, shortID); err == nil {
+		t.Fatal("archive export accepted size-mismatched raw volume")
+	}
+}

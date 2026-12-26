@@ -12,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/TTstack/tt/internal/api"
@@ -36,8 +38,12 @@ func (r *Runtime) openArchive(ctx context.Context, id string) (model.DiskArchive
 	}
 	manifest := model.DiskArchive{Version: 1, Engine: v.Engine, Image: v.Image, Format: v.Format, SizeMiB: v.SizeMiB}
 	inputs := []storage.ArchiveInput{}
-	add := func(name, path string, size int64) error {
-		file, e := os.Open(path)
+	add := func(name, path string, size int64, device bool) error {
+		flags := os.O_RDONLY | syscall.O_NONBLOCK
+		if !device {
+			flags |= syscall.O_NOFOLLOW
+		}
+		file, e := os.OpenFile(path, flags, 0)
 		if e != nil {
 			return e
 		}
@@ -46,12 +52,24 @@ func (r *Runtime) openArchive(ctx context.Context, id string) (model.DiskArchive
 			file.Close()
 			return e
 		}
-		if size < 0 {
+		if device {
+			character := info.Mode()&os.ModeCharDevice != 0
+			if info.Mode()&os.ModeDevice == 0 || character != (runtime.GOOS == "freebsd") {
+				file.Close()
+				return fmt.Errorf("archive member is not a volume device")
+			}
+		} else {
 			if !info.Mode().IsRegular() {
 				file.Close()
 				return fmt.Errorf("archive member is not regular")
 			}
-			size = info.Size()
+			if size >= 0 && info.Size() != size {
+				file.Close()
+				return fmt.Errorf("archive member size mismatch")
+			}
+			if size < 0 {
+				size = info.Size()
+			}
 		}
 		inputs = append(inputs, storage.ArchiveInput{Name: name, File: file, Bytes: size})
 		return nil
@@ -68,7 +86,7 @@ func (r *Runtime) openArchive(ctx context.Context, id string) (model.DiskArchive
 		if e != nil {
 			return manifest, nil, e
 		}
-		if err = add("vmlinux", filepath.Join(dir, "vmlinux"), -1); err != nil {
+		if err = add("vmlinux", filepath.Join(dir, "vmlinux"), -1, false); err != nil {
 			break
 		}
 		root := filepath.Join(dir, "rootfs.ext4")
@@ -78,13 +96,13 @@ func (r *Runtime) openArchive(ctx context.Context, id string) (model.DiskArchive
 		if err != nil {
 			break
 		}
-		err = add("rootfs.ext4", root, int64(v.SizeMiB)<<20)
+		err = add("rootfs.ext4", root, int64(v.SizeMiB)<<20, r.storage == model.Zvol)
 		if err != nil {
 			break
 		}
 		config := filepath.Join(dir, "guest-config.ext4")
-		if _, e := os.Stat(config); e == nil {
-			err = add("guest-config.ext4", config, -1)
+		if _, e := os.Lstat(config); e == nil {
+			err = add("guest-config.ext4", config, -1, false)
 		} else if !os.IsNotExist(e) {
 			err = e
 		}
@@ -100,14 +118,14 @@ func (r *Runtime) openArchive(ctx context.Context, id string) (model.DiskArchive
 			name = "disk.qcow2"
 			size = -1
 		}
-		err = add(name, disk, size)
+		err = add(name, disk, size, r.storage == model.Zvol)
 	default:
 		disk := path
 		if r.storage == model.Zvol {
 			disk, err = storage.ResolveVolumeDevice(ctx, r.store, path)
 		}
 		if err == nil {
-			err = add("disk.raw", disk, int64(v.SizeMiB)<<20)
+			err = add("disk.raw", disk, int64(v.SizeMiB)<<20, r.storage == model.Zvol)
 		}
 	}
 	if err != nil {
