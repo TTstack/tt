@@ -306,7 +306,17 @@ func (s *Server) mutateVolume(ctx context.Context, id, method, suffix string, bo
 		known.Phase = "deleted"
 		known.Revision++
 		_, err = withDB(s, func(db *DB) (model.Unit, error) { return model.Unit{}, db.PutVolume(ctx, known) })
+		if err == nil {
+			if reader, e := s.clientFactory(5 * time.Second); e == nil {
+				s.refreshSingleHost(ctx, reader, known.HostID)
+			}
+		}
 		return *known, internal(err)
+	}
+	if failure == nil && (method == "DELETE" || (method == "POST" && suffix == "/import/abort")) && observed.State == "deleted" {
+		if reader, e := s.clientFactory(5 * time.Second); e == nil {
+			s.refreshSingleHost(ctx, reader, known.HostID)
+		}
 	}
 	return observed, failure
 }
@@ -439,7 +449,12 @@ func (s *Server) deleteVolumeSnapshot(ctx context.Context, id string) *APIError 
 	if !successful(status) || !result.OK {
 		return diskAPIError("unknown", "disk_executor_unavailable", "checkpoint destruction was not confirmed")
 	}
-	_, failure = s.getVolumeSnapshot(ctx, id)
+	point, failure := s.getVolumeSnapshot(ctx, id)
+	if failure == nil && point.State == "deleted" {
+		if reader, e := s.clientFactory(5 * time.Second); e == nil {
+			s.refreshSingleHost(ctx, reader, known.HostID)
+		}
+	}
 	return failure
 }
 

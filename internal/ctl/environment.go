@@ -332,6 +332,12 @@ func (s *Server) finishCreation(ctx context.Context, id string, requests []creat
 			if _, err := withDB(s, func(db *DB) (model.Unit, error) { return model.Unit{}, db.PutVM(ctx, vm) }); err != nil {
 				return internal(err)
 			}
+			if item.request.RootVolumeID != "" {
+				_, _ = s.getVolume(ctx, item.request.RootVolumeID)
+			}
+			for _, volID := range item.request.DataVolumeIDs {
+				_, _ = s.getVolume(ctx, volID)
+			}
 		} else {
 			effectError = err
 			message := err.Error()
@@ -420,6 +426,12 @@ func (s *Server) deleteEnvironment(ctx context.Context, id string, expiryOnly bo
 			// charging the host for up to one refresh cycle.
 			if _, err := withDB(s, func(db *DB) (model.Unit, error) { return model.Unit{}, db.RemoveVMRelease(ctx, vm) }); err != nil {
 				return internal(err)
+			}
+			if vm.Options.RootVolumeID != "" {
+				_, _ = s.getVolume(ctx, vm.Options.RootVolumeID)
+			}
+			for _, disk := range vm.Options.DataVolumes {
+				_, _ = s.getVolume(ctx, disk.ID)
 			}
 		} else {
 			failures = append(failures, vm.ID+": "+err.Error())

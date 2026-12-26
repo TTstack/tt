@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TTstack/tt/internal/api"
 	"github.com/TTstack/tt/internal/command"
@@ -291,5 +292,60 @@ func TestManagedRootResizeUsesVolumeDeltaAndPreservesClassifiedFailure(t *testin
 	storedRoot, err = s.db.GetVolume(ctx, root.ID)
 	if err != nil || storedRoot.SizeMiB != 250 || storedRoot.PendingSizeMiB != 0 || storedRoot.State != "attached" {
 		t.Fatalf("root volume not updated after resize: %+v %v", storedRoot, err)
+	}
+}
+
+func TestApplySnapshotDoesNotDoubleChargeCatalogVolumeAndRefreshesOnDelete(t *testing.T) {
+	ctx := context.Background()
+	vol := model.Volume{ID: "root-g1", HostID: "host", Owner: "owner", Generation: 1, SizeMiB: 400, Engine: model.Qemu, Image: "ubuntu", Format: "qcow2", State: "creating", Phase: "reserved"}
+	used := vol.ReservedMiB()
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/api/info":
+			host := managedHost()
+			host.Resource.DiskTotal = 1000
+			host.Resource.DiskUsed = used
+			api.WriteJSON(w, 200, api.Success(api.AgentInfo{HostID: "host", Resource: host.Resource, Storage: model.File, Engines: host.Engines, Images: host.Images, ImageSizes: host.ImageSizes, Capabilities: host.Capabilities, CapabilityReport: host.CapabilityReport, StorageFeatures: host.StorageFeatures}))
+		case r.Method == "GET" && r.URL.Path == "/api/vms":
+			api.WriteJSON(w, 200, api.Success(model.List[model.Vm]{}))
+		case r.Method == "DELETE" && r.URL.Path == "/api/volumes/root-g1":
+			vol.State = "deleted"
+			vol.Phase = "deleted"
+			vol.Revision++
+			used = 0
+			api.WriteJSON(w, 200, api.Empty())
+		case r.Method == "GET" && r.URL.Path == "/api/volumes/root-g1":
+			api.WriteJSON(w, 200, api.Success(vol))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer agent.Close()
+	s := newServer(testDB(t), nil)
+	host := managedHost()
+	host.Addr = strings.TrimPrefix(agent.URL, "http://")
+	host.Resource.DiskTotal = 1000
+	if err := s.db.PutHost(ctx, &host); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.PutVolume(ctx, &vol); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := s.clientFactory(time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.RefreshAllHosts(ctx, reader)
+	got, err := s.db.GetHost(ctx, "host")
+	if err != nil || got.Resource.DiskUsed != vol.ReservedMiB() {
+		t.Fatalf("catalog volume double-charged: got %d want %d err %v", got.Resource.DiskUsed, vol.ReservedMiB(), err)
+	}
+	cmdCtx := command.WithContext(ctx, command.Envelope{Subject: vol.ID, Generation: 1, Token: 2, Key: "del", Fingerprint: strings.Repeat("e", 64)})
+	if _, apiErr := s.mutateVolume(cmdCtx, vol.ID, "DELETE", "", nil); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	got, err = s.db.GetHost(ctx, "host")
+	if err != nil || got.Resource.DiskUsed != 0 {
+		t.Fatalf("host disk not refreshed after delete: got %d err %v", got.Resource.DiskUsed, err)
 	}
 }

@@ -14,6 +14,20 @@ import (
 func (s *Server) RefreshAllHosts(ctx context.Context, client *agentClient) {
 	s.refreshHosts(ctx, client, nil)
 }
+func (s *Server) refreshSingleHost(ctx context.Context, client *agentClient, id string) {
+	revision := s.revision.Load()
+	host, err := withDB(s, func(db *DB) (*model.Host, error) { return db.GetHost(ctx, id) })
+	if err != nil || host == nil {
+		return
+	}
+	snap := client.snapshot(ctx, *host)
+	if snap.err != nil {
+		return
+	}
+	if err := s.applySnapshot(ctx, id, snap, &revision, nil); err != nil {
+		s.log("[ctl] save snapshot: %v", err)
+	}
+}
 func (s *Server) refreshHosts(ctx context.Context, client *agentClient, ownedEnv *string) {
 	revision := s.revision.Load()
 	hosts, err := withDB(s, func(db *DB) ([]model.Host, error) {
@@ -185,14 +199,14 @@ func (s *Server) applySnapshot(ctx context.Context, id string, snapshot hostSnap
 			}
 		}
 	}
+	trackedVMDisk := host.Resource.DiskUsed
 	host.Resource.CPUUsed = max(host.Resource.CPUUsed, info.Resource.CPUUsed)
 	host.Resource.MemUsed = max(host.Resource.MemUsed, info.Resource.MemUsed)
-	host.Resource.DiskUsed = max(host.Resource.DiskUsed, info.Resource.DiskUsed)
-	pending, err := s.db.pendingDiskReservation(ctx, id)
+	catalogDisk, err := s.db.catalogDiskReservation(ctx, id)
 	if err != nil {
 		return err
 	}
-	host.Resource.DiskUsed = model.SatAdd(host.Resource.DiskUsed, pending)
+	host.Resource.DiskUsed = max(model.SatAdd(trackedVMDisk, catalogDisk), info.Resource.DiskUsed)
 	return s.db.PutHost(ctx, host)
 }
 

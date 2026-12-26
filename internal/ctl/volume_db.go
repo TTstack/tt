@@ -77,6 +77,32 @@ func (d *DB) pendingDiskReservation(ctx context.Context, host string) (uint32, e
 	return total, nil
 }
 
+func (d *DB) catalogDiskReservation(ctx context.Context, host string) (uint32, error) {
+	volumes, err := d.ListVolumes(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var total uint32
+	for _, v := range volumes {
+		if v.HostID == host && v.State != "deleted" {
+			total = model.SatAdd(total, v.ReservedMiB())
+			if v.State == "creating" && v.Phase == "archive" {
+				total = model.SatAdd(total, v.StagingMiB)
+			}
+		}
+	}
+	points, err := d.ListVolumeSnapshots(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, p := range points {
+		if p.HostID == host && p.State != "deleted" {
+			total = model.SatAdd(total, p.Source.ReservedMiB())
+		}
+	}
+	return total, nil
+}
+
 func validVolumeCatalog(v *model.Volume, id string) error {
 	if v == nil {
 		return nil
