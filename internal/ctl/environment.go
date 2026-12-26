@@ -511,6 +511,9 @@ func (s *Server) changeEnvironment(ctx context.Context, id, action string, optio
 		for i := range starting {
 			if starting[i].State == model.VmStopped {
 				starting[i].State = model.VmCreating
+				if starting[i].Options.InitialStopped {
+					starting[i].Options.CreationComplete = true
+				}
 			}
 		}
 		if _, err := withDB(s, func(db *DB) (model.Unit, error) {

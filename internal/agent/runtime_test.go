@@ -544,3 +544,34 @@ func TestFirecrackerResizeRetryFinishesFilesystemAtTargetDiskSize(t *testing.T) 
 		t.Fatal("completed resize was not idempotent", err)
 	}
 }
+
+func TestInitialStoppedEphemeralVMChargesCPUAndMemWhenStarted(t *testing.T) {
+	r, _, _ := runtimeFixture(t)
+	ctx := context.Background()
+	req := requestFixture()
+	req.InitialStopped = true
+	vm, err := r.CreateVM(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vm.State != model.VmStopped || !vm.Options.CreationComplete || r.resource.CPUUsed != 0 || r.resource.MemUsed != 0 {
+		t.Fatalf("unexpected stopped state/accounting: %+v %+v", vm, r.resource)
+	}
+	if err := r.StartVM(ctx, vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r.resource.CPUUsed != req.CPU || r.resource.MemUsed != req.Mem {
+		t.Fatalf("running initial_stopped VM did not charge CPU/Mem: %+v", r.resource)
+	}
+	// Also verify legacy rows persisted with CreationComplete=false charge once StartVM runs.
+	legacy := &model.Vm{Backup: model.NewBackupState(), ID: "legacy-stopped", EnvID: "env", HostID: "host", Image: "alpine", Engine: model.Qemu, CPU: 1, Mem: 128, Disk: 128, IP: "10.10.0.5", State: model.VmStopped, Options: model.VmOptions{RequestedDisk: 128, InitialStopped: true}}
+	if err := saveVM(ctx, r.db.conn, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StartVM(ctx, legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r.resource.CPUUsed != req.CPU+1 || r.resource.MemUsed != req.Mem+128 {
+		t.Fatalf("restarted legacy initial_stopped VM did not charge CPU/Mem: %+v", r.resource)
+	}
+}

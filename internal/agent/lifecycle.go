@@ -100,6 +100,9 @@ func (r *Runtime) StartVM(ctx context.Context, id string) error {
 	}
 	previous := vm.State
 	vm.State = model.VmCreating
+	if vm.Options.InitialStopped {
+		vm.Options.CreationComplete = true
+	}
 	if err := saveVM(ctx, r.db.conn, vm); err != nil {
 		return err
 	}

@@ -581,7 +581,7 @@ func (r *Runtime) CreateVM(ctx context.Context, req api.CreateVmReq) (*model.Vm,
 	if req.InitialStopped {
 		vm.State = model.VmStopped
 	}
-	if vm.Options.RootManaged {
+	if vm.Options.RootManaged || vm.Options.InitialStopped {
 		vm.Options.CreationComplete = true
 	}
 	if err := saveVM(ctx, r.db.conn, vm); err != nil {
