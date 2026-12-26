@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/TTstack/tt/internal/model"
+	"github.com/TTstack/tt/internal/netcfg"
 )
 
 func TestQemuSeedAndLaunchUseFakeTools(t *testing.T) {
@@ -120,3 +121,22 @@ func TestQemuHMPMonitorHandlesSplitPromptsAndPause(t *testing.T) {
 type unexpectedCommand struct{ command string }
 
 func (e *unexpectedCommand) Error() string { return "unexpected HMP command: " + e.command }
+
+func TestQemuDestroyRemovesEmptyPayloadCgroupDirectory(t *testing.T) {
+	q := newQemu()
+	q.runDir = t.TempDir()
+	q.cgroupRoot = t.TempDir()
+	q.controlParent = "ttscope-test"
+	q.processes = processes{root: t.TempDir()}
+	vm := testVM()
+	leaf := filepath.Join(q.cgroupRoot, q.controlParent, "qemu-"+netcfg.TapName(vm.ID))
+	if err := os.MkdirAll(leaf, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Destroy(context.Background(), vm); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(leaf); !os.IsNotExist(err) {
+		t.Fatalf("empty QEMU payload cgroup dir retained: %v", err)
+	}
+}

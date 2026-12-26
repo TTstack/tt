@@ -66,8 +66,8 @@ func WithProcessDomain(implementation Engine, parent string) (Engine, error) {
 		return nil, fmt.Errorf("engine has no verified payload cgroup domain")
 	}
 }
-func bindQemuDomain(command *exec.Cmd, parent, id string) (*os.File, error) {
-	leaf := filepath.Join("/sys/fs/cgroup", parent, "qemu-"+id)
+func bindQemuDomain(command *exec.Cmd, cgroupRoot, parent, id string) (*os.File, error) {
+	leaf := filepath.Join(cgroupRoot, parent, "qemu-"+id)
 	if err := os.MkdirAll(leaf, 0755); err != nil {
 		return nil, err
 	}

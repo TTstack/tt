@@ -16,10 +16,12 @@ import (
 	"github.com/TTstack/tt/internal/model"
 	"github.com/TTstack/tt/internal/netcfg"
 	"github.com/TTstack/tt/internal/runcmd"
+	"golang.org/x/sys/unix"
 )
 
 type Qemu struct {
 	controlParent string
+	cgroupRoot    string
 	gracefulOnly  bool
 	runDir        string
 	processes     processes
@@ -35,7 +37,7 @@ func newQemu() *Qemu {
 	if stopGraceSeconds >= 0 {
 		grace = time.Duration(stopGraceSeconds) * time.Second
 	}
-	return &Qemu{runDir: model.RunDir, processes: hostProcesses(), stopGrace: grace}
+	return &Qemu{runDir: model.RunDir, cgroupRoot: "/sys/fs/cgroup", processes: hostProcesses(), stopGrace: grace}
 }
 func (q *Qemu) Name() string                { return "qemu" }
 func (q *Qemu) pidPath(vm *model.Vm) string { return filepath.Join(q.runDir, "qemu-"+vm.ID+".pid") }
@@ -213,7 +215,7 @@ func (q *Qemu) Create(ctx context.Context, vm *model.Vm, image, format string, k
 		return err
 	}
 	if q.controlParent != "" {
-		domain, err := bindQemuDomain(cmd, q.controlParent, netcfg.TapName(vm.ID))
+		domain, err := bindQemuDomain(cmd, q.cgroupRoot, q.controlParent, netcfg.TapName(vm.ID))
 		if err != nil {
 			return err
 		}
@@ -274,6 +276,11 @@ func (q *Qemu) Destroy(ctx context.Context, vm *model.Vm) error {
 	for _, path := range []string{q.pidPath(vm), q.monitorPath(vm), q.seedPath(vm)} {
 		if err := removeFile(path); err != nil {
 			return fmt.Errorf("remove QEMU runtime file: %w", err)
+		}
+	}
+	if q.controlParent != "" {
+		if err := unix.Rmdir(filepath.Join(q.cgroupRoot, q.controlParent, "qemu-"+netcfg.TapName(vm.ID))); err != nil && !errors.Is(err, unix.ENOENT) {
+			return fmt.Errorf("remove QEMU cgroup: %w", err)
 		}
 	}
 	return nil
