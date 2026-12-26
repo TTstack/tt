@@ -39,6 +39,9 @@ func (r *Runtime) processScope(ctx context.Context) (engine.ProcessScope, error)
 		}
 		scope.Roots = append(scope.Roots, imageDir)
 		scope.Dataset = r.runtimeDir
+		if r.imageDir != r.runtimeDir {
+			scope.ImageDataset = r.imageDir
+		}
 	} else {
 		scope.Roots = append(scope.Roots, r.runtimeDir, r.imageDir)
 	}

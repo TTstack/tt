@@ -11,6 +11,7 @@ type ProcessScope struct {
 	KernelBootID string `json:",omitempty"`
 	Roots        []string
 	Dataset      string
+	ImageDataset string `json:",omitempty"`
 	Cgroup       string
 	ProcRoot     string `json:"-"`
 }

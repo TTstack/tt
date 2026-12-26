@@ -24,6 +24,7 @@ type ProcessScope struct {
 	KernelBootID string `json:",omitempty"`
 	Roots        []string
 	Dataset      string
+	ImageDataset string `json:",omitempty"`
 	Cgroup       string
 	ProcRoot     string `json:"-"`
 }
@@ -207,6 +208,21 @@ func seesScopeRoot(procRoot string, pid int, root string) (bool, error) {
 	}
 	return os.SameFile(own, observed), nil
 }
+func seesAnyScopeRoot(procRoot string, pid int, roots []string) (bool, error) {
+	for _, root := range roots {
+		if !filepath.IsAbs(root) {
+			continue
+		}
+		same, err := seesScopeRoot(procRoot, pid, root)
+		if err != nil {
+			return false, err
+		}
+		if same {
+			return true, nil
+		}
+	}
+	return false, nil
+}
 func ownedProcess(procRoot string, pid int, args []string, scope ProcessScope) (bool, error) {
 	inCgroup, err := inScopeCgroup(procRoot, pid, scope.Cgroup)
 	if isProcGone(err) {
@@ -257,20 +273,43 @@ func ownedProcess(procRoot string, pid int, args []string, scope ProcessScope) (
 		if len(args) < 2 {
 			return false, nil
 		}
-		if filepath.Base(args[0]) == "zfs" {
+		switch filepath.Base(args[0]) {
+		case "zfs":
 			switch args[1] {
 			case "create", "clone", "destroy", "rename", "set", "snapshot", "rollback", "receive":
 			default:
 				return false, nil
 			}
 			for _, arg := range args[2:] {
-				if scope.Dataset != "" && (arg == scope.Dataset || strings.HasPrefix(arg, scope.Dataset+"/") || strings.HasPrefix(arg, scope.Dataset+"@")) {
-					return true, nil
+				for _, ds := range []string{scope.Dataset, scope.ImageDataset} {
+					if ds != "" && (arg == ds || strings.HasPrefix(arg, ds+"/") || strings.HasPrefix(arg, ds+"@")) {
+						return true, nil
+					}
 				}
 			}
 			return false, nil
+		case "qemu-img":
+			switch args[1] {
+			case "info", "check":
+				return false, nil
+			case "resize":
+				if len(args) < 4 {
+					return false, nil
+				}
+				candidates = []string{args[len(args)-2]}
+			default:
+				candidates = args[len(args)-1:]
+			}
+		case "dd":
+			candidates = nil
+			for _, arg := range args[1:] {
+				if after, ok := strings.CutPrefix(arg, "of="); ok && after != "" {
+					candidates = append(candidates, after)
+				}
+			}
+		default:
+			candidates = args[len(args)-1:]
 		}
-		candidates = args[len(args)-1:]
 	}
 	for _, root := range scope.Roots {
 		if !filepath.IsAbs(root) {
@@ -281,6 +320,24 @@ func ownedProcess(procRoot string, pid int, args []string, scope ProcessScope) (
 				continue
 			}
 			same, err := seesScopeRoot(procRoot, pid, root)
+			if err != nil {
+				return false, err
+			}
+			if same {
+				return true, nil
+			}
+		}
+	}
+	for _, ds := range []string{scope.Dataset, scope.ImageDataset} {
+		if ds == "" {
+			continue
+		}
+		devPrefix := "/dev/zvol/" + ds
+		for _, arg := range candidates {
+			if !scopeArgument(arg, devPrefix) {
+				continue
+			}
+			same, err := seesAnyScopeRoot(procRoot, pid, scope.Roots)
 			if err != nil {
 				return false, err
 			}

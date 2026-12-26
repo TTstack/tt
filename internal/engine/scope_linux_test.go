@@ -132,3 +132,40 @@ func TestScopedProcessesSkipsOversizedUnownedCmdlineAndFailsClosedOnOwned(t *tes
 		t.Fatal("oversized cmdline inside owned cgroup was silently skipped")
 	}
 }
+
+func TestOwnedProcessDetectsResizeDDZvolAndImageDatasetWriters(t *testing.T) {
+	root := t.TempDir()
+	proc := t.TempDir()
+	pidDir := filepath.Join(proc, "300")
+	if err := os.Mkdir(pidDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/", filepath.Join(pidDir, "root")); err != nil {
+		t.Fatal(err)
+	}
+	scope := ProcessScope{Roots: []string{root}, Dataset: "tank/runtime", ImageDataset: "tank/images"}
+	cases := []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{"qemu-img-resize", []string{"qemu-img", "resize", "-f", "qcow2", filepath.Join(root, "disk.qcow2"), "268435456"}, true},
+		{"qemu-img-info", []string{"qemu-img", "info", "--output=json", filepath.Join(root, "disk.qcow2")}, false},
+		{"qemu-img-check", []string{"qemu-img", "check", "-f", "qcow2", filepath.Join(root, "disk.qcow2")}, false},
+		{"dd-of-owned", []string{"dd", "if=/tmp/foreign", "of=" + filepath.Join(root, "disk.raw"), "bs=1M"}, true},
+		{"dd-if-owned", []string{"dd", "if=" + filepath.Join(root, "disk.raw"), "of=/tmp/foreign", "bs=1M"}, false},
+		{"resize2fs-zvol", []string{"resize2fs", "/dev/zvol/tank/runtime/vol-g1/rootfs"}, true},
+		{"qemu-zvol-drive", []string{"qemu-system-x86_64", "-drive", "file=/dev/zvol/tank/runtime/vm1,format=raw"}, true},
+		{"zfs-receive-image", []string{"zfs", "receive", "tank/images/sha256-abc-g1"}, true},
+		{"zfs-list-image", []string{"zfs", "list", "tank/images"}, false},
+		{"zvol-prefix-mismatch", []string{"resize2fs", "/dev/zvol/tank/runtime2/vol-g1"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ownedProcess(proc, 300, tc.args, scope)
+			if err != nil || got != tc.want {
+				t.Fatalf("%v: got (%v, %v), want (%v, nil)", tc.args, got, err, tc.want)
+			}
+		})
+	}
+}
