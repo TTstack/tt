@@ -64,3 +64,29 @@ func TestStageCapacityDoesNotTraverseUnknownLinks(t *testing.T) {
 		t.Fatal("stage link yielded an authoritative size", known, err)
 	}
 }
+
+func TestCapacityEnvelopeMeasuresSingleQcow2Directory(t *testing.T) {
+	dir := t.TempDir()
+	header := make([]byte, 104)
+	copy(header, []byte{'Q', 'F', 'I', 0xfb})
+	binary.BigEndian.PutUint32(header[4:8], 3)
+	binary.BigEndian.PutUint32(header[20:24], 16)
+	virtual := uint64(4 << 30)
+	binary.BigEndian.PutUint64(header[24:32], virtual)
+	binary.BigEndian.PutUint32(header[100:104], 104)
+	if err := os.WriteFile(filepath.Join(dir, "disk.qcow2"), header, 0600); err != nil {
+		t.Fatal(err)
+	}
+	size, known, err := CapacityEnvelope(context.Background(), dir)
+	if err != nil || !known || size < virtual+72<<20 {
+		t.Fatalf("single disk.qcow2 directory was not measured: size=%d known=%v err=%v", size, known, err)
+	}
+	// Mixed extra member must remain unknown.
+	if err := os.WriteFile(filepath.Join(dir, "extra"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, known, err = CapacityEnvelope(context.Background(), dir)
+	if err != nil || known {
+		t.Fatalf("mixed directory with disk.qcow2 returned known capacity: known=%v err=%v", known, err)
+	}
+}

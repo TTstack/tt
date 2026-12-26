@@ -40,6 +40,32 @@ func CapacityEnvelope(ctx context.Context, path string) (uint64, bool, error) {
 	if len(entries) > 16 {
 		return 0, false, nil
 	}
+	if len(entries) == 1 && entries[0].Name() == "disk.qcow2" {
+		if ctx.Err() != nil {
+			return 0, false, ctx.Err()
+		}
+		fd, err := unix.Openat(int(file.Fd()), "disk.qcow2", unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
+		if err != nil {
+			return 0, false, err
+		}
+		member := os.NewFile(uintptr(fd), filepath.Join(path, "disk.qcow2"))
+		size, known, e := fileCapacity(member, true)
+		closeErr := member.Close()
+		if e != nil {
+			return 0, false, e
+		}
+		if closeErr != nil {
+			return 0, false, closeErr
+		}
+		after, err := file.Stat()
+		if err != nil {
+			return 0, false, err
+		}
+		if !info.ModTime().Equal(after.ModTime()) || info.Size() != after.Size() {
+			return 0, false, fmt.Errorf("capacity inventory changed")
+		}
+		return size, known, nil
+	}
 	var total uint64
 	root := false
 	for _, entry := range entries {
