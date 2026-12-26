@@ -419,3 +419,46 @@ func TestRestoreRecoveryPointValidatesTargetAndResourcesBeforePersistingIntent(t
 		t.Fatalf("invalid restore persisted intent: count=%d err=%v", count, err)
 	}
 }
+
+func TestVolumeCreateAndImportCheckFullImmutableParametersOnCollision(t *testing.T) {
+	ctx := context.Background()
+	s := newServer(testDB(t), nil)
+	h := managedHost()
+	h.StorageFeatures.Archives = true
+	if err := s.db.PutHost(ctx, &h); err != nil {
+		t.Fatal(err)
+	}
+	existing := model.Volume{ID: "data-g1", HostID: h.ID, Owner: "o", Generation: 1, SizeMiB: 16, Format: "raw", Retain: false, State: "ready", Phase: "ready"}
+	arch := model.Volume{ID: "arch-g1", HostID: h.ID, Owner: "o", Generation: 1, SizeMiB: 16, Format: "raw", Retain: false, State: "creating", Phase: "archive", StagingMiB: 32}
+	for _, v := range []*model.Volume{&existing, &arch} {
+		if err := s.db.PutVolume(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	createCtx := command.WithContext(ctx, command.Envelope{Subject: existing.ID, Generation: 1, Token: 2, Key: "k2", Fingerprint: strings.Repeat("a", 64)})
+	if _, err := s.createVolume(createCtx, model.VolumeSpec{ID: existing.ID, Owner: "o", Generation: 1, SizeMiB: 16, Retain: true}); err == nil || err.Failure == nil || err.Failure.Code != "fingerprint_conflict" {
+		t.Fatalf("expected fingerprint_conflict for changed retain, got %+v", err)
+	}
+	archCtx := command.WithContext(ctx, command.Envelope{Subject: arch.ID, Generation: 1, Token: 2, Key: "k3", Fingerprint: strings.Repeat("b", 64)})
+	if _, err := s.createVolume(archCtx, model.VolumeSpec{ID: arch.ID, Owner: "o", Generation: 1, SizeMiB: 16, Retain: false}); err == nil || err.Failure == nil || err.Failure.Code != "volume_busy" {
+		t.Fatalf("expected volume_busy for archive collision, got %+v", err)
+	}
+	handler := s.Handler()
+	digest := strings.Repeat("c", 64)
+	req := httptest.NewRequest("POST", "/api/volumes/arch-g1/import", strings.NewReader(`{"pull":{"id":"arch-g1","sha256":"`+digest+`","bytes":100,"expanded_mib":64},"spec":{"id":"arch-g1","owner":"o","generation":1,"size_mib":16,"retain":false}}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Compute-Command", `{"subject":"arch-g1","generation":1,"token":3,"key":"k4","fingerprint":"`+strings.Repeat("d", 64)+`"}`)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), `"fingerprint_conflict"`) {
+		t.Fatalf("expected fingerprint_conflict for changed staging_mib: %d %s", w.Code, w.Body.String())
+	}
+	req2 := httptest.NewRequest("POST", "/api/volumes/data-g1/import", strings.NewReader(`{"pull":{"id":"data-g1","sha256":"`+digest+`","bytes":100,"expanded_mib":16},"spec":{"id":"data-g1","owner":"o","generation":1,"size_mib":16,"retain":false}}`))
+	req2.Header.Set("Content-Type", "application/json")
+	req2.Header.Set("X-Compute-Command", `{"subject":"data-g1","generation":1,"token":3,"key":"k5","fingerprint":"`+strings.Repeat("e", 64)+`"}`)
+	w2 := httptest.NewRecorder()
+	handler.ServeHTTP(w2, req2)
+	if w2.Code != 409 || !strings.Contains(w2.Body.String(), `"volume_busy"`) {
+		t.Fatalf("expected volume_busy for non-archive collision: %d %s", w2.Code, w2.Body.String())
+	}
+}

@@ -475,3 +475,25 @@ func TestDetachVolumeValidatesRole(t *testing.T) {
 		t.Fatalf("detach with matching role failed: %v", err)
 	}
 }
+
+func TestCreateVolumeChecksRetainAndArchivePhaseOnCollision(t *testing.T) {
+	r := diskFixture(t)
+	ctx := context.Background()
+	spec := model.VolumeSpec{ID: "data-g1", Generation: 1, SizeMiB: 1, Retain: false}
+	if _, err := r.CreateVolume(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	changed := spec
+	changed.Retain = true
+	var typed *api.BoundaryError
+	if _, err := r.CreateVolume(ctx, changed); !errors.As(err, &typed) || typed.Code != "fingerprint_conflict" {
+		t.Fatalf("expected fingerprint_conflict for changed retain, got %v", err)
+	}
+	arch := model.Volume{ID: "arch-g1", HostID: r.hostID, Generation: 1, SizeMiB: 1, Format: "raw", State: "creating", Phase: "archive", CreatedAt: 1}
+	if err := saveDisk(ctx, r.db.conn, "volumes", arch.ID, arch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.CreateVolume(ctx, model.VolumeSpec{ID: arch.ID, Generation: 1, SizeMiB: 1, Retain: true}); !errors.As(err, &typed) || typed.Code != "volume_busy" {
+		t.Fatalf("expected volume_busy for archive collision, got %v", err)
+	}
+}

@@ -149,14 +149,14 @@ func (r *Runtime) CreateVolume(ctx context.Context, spec model.VolumeSpec, claim
 		return nil, err
 	}
 	if existing != nil {
-		if existing.Generation != spec.Generation || existing.Image != spec.Image || existing.Engine != spec.Engine || existing.Owner != spec.Owner || existing.SizeMiB != spec.SizeMiB || existing.SourceSnapshot != spec.FromSnapshot {
+		if existing.Phase == "archive" {
+			return nil, diskError("state", "volume_busy", "volume belongs to an archive import")
+		}
+		if existing.Generation != spec.Generation || existing.Image != spec.Image || existing.Engine != spec.Engine || existing.Owner != spec.Owner || existing.SizeMiB != spec.SizeMiB || existing.SourceSnapshot != spec.FromSnapshot || existing.Retain != spec.Retain {
 			return nil, diskError("terminal", "fingerprint_conflict", "volume identity has a different creation intent")
 		}
 		if existing.State == "ready" || existing.State == "attached" {
 			return existing, nil
-		}
-		if existing.Phase == "archive" {
-			return nil, diskError("state", "volume_busy", "volume belongs to an archive import")
 		}
 		if existing.State != "creating" {
 			return nil, diskError("state", "volume_busy", "volume is unavailable")

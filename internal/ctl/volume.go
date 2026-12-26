@@ -192,7 +192,10 @@ func (s *Server) createVolume(ctx context.Context, spec model.VolumeSpec) (model
 			return model.Volume{}, internal(err)
 		}
 		known = &desired
-	} else if known.Generation != spec.Generation || known.Owner != spec.Owner || known.SizeMiB != spec.SizeMiB || known.SourceSnapshot != spec.FromSnapshot || (spec.HostID != "" && spec.HostID != known.HostID) || (spec.FromSnapshot == "" && (spec.Image != known.Image || spec.Engine != known.Engine)) {
+	} else if known.Phase == "archive" {
+		s.dbMu.Unlock()
+		return model.Volume{}, diskAPIError("state", "volume_busy", "volume belongs to an archive import")
+	} else if known.Generation != spec.Generation || known.Owner != spec.Owner || known.SizeMiB != spec.SizeMiB || known.SourceSnapshot != spec.FromSnapshot || known.Retain != spec.Retain || (spec.HostID != "" && spec.HostID != known.HostID) || (spec.FromSnapshot == "" && (spec.Image != known.Image || spec.Engine != known.Engine)) {
 		s.dbMu.Unlock()
 		return model.Volume{}, diskAPIError("terminal", "fingerprint_conflict", "volume identity has different creation parameters")
 	}

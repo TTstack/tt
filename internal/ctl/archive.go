@@ -131,8 +131,12 @@ func (s *Server) importArchiveHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, model.Volume{}, internal(err), 201)
 		return
 	}
-	if known.Generation != body.Spec.Generation || known.Owner != body.Spec.Owner {
-		reply(w, model.Volume{}, diskAPIError("terminal", "fingerprint_conflict", "archive volume has a different owner"), 201)
+	if known.Phase != "archive" {
+		reply(w, model.Volume{}, diskAPIError("state", "volume_busy", "archive import requires a new volume"), 201)
+		return
+	}
+	if known.Generation != body.Spec.Generation || known.Owner != body.Spec.Owner || known.SizeMiB != body.Spec.SizeMiB || known.Engine != body.Spec.Engine || known.Image != body.Spec.Image || known.Retain != body.Spec.Retain || (body.Spec.HostID != "" && body.Spec.HostID != known.HostID) || (known.State == "creating" && known.StagingMiB != body.Pull.ExpandedMiB) {
+		reply(w, model.Volume{}, diskAPIError("terminal", "fingerprint_conflict", "archive volume has different immutable parameters"), 201)
 		return
 	}
 	host, failure := s.diskHost(ctx, known.HostID)
