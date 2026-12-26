@@ -52,6 +52,7 @@ type Runtime struct {
 	exportReaders                map[string]int
 	hostID                       string
 	db                           *database
+	dbPath                       string
 	engines                      []model.Engine
 	probedCapabilities           []string
 	store                        storage.ImageStore
@@ -101,7 +102,13 @@ func newRuntime(ctx context.Context, host string, backend model.Storage, imageDi
 	}
 	probe := nativeProbe()
 	engines := probe.engines(ctx, nil)
-	r := &Runtime{hostID: host, db: d, engines: engines, probedCapabilities: probe.capabilities(ctx, engines, backend), store: store, storage: backend, imageDir: imageDir, runtimeDir: runtimeDir, runDir: model.RunDir, resource: resource, network: netcfg.New(), portStart: 20000, portEnd: 65535, engineFactory: engine.New, probe: probe, backupUnsupported: stringPointer("backup unsupported: backend has not been qualified"), backupRunning: map[string]bool{}, backupLocks: filepath.Dir(dbPath), now: unixNow, portAvailable: tcpPortAvailable}
+	storedDBPath := dbPath
+	if storedDBPath != "" && storedDBPath != ":memory:" {
+		if abs, absErr := filepath.Abs(storedDBPath); absErr == nil {
+			storedDBPath = abs
+		}
+	}
+	r := &Runtime{hostID: host, db: d, dbPath: storedDBPath, engines: engines, probedCapabilities: probe.capabilities(ctx, engines, backend), store: store, storage: backend, imageDir: imageDir, runtimeDir: runtimeDir, runDir: model.RunDir, resource: resource, network: netcfg.New(), portStart: 20000, portEnd: 65535, engineFactory: engine.New, probe: probe, backupUnsupported: stringPointer("backup unsupported: backend has not been qualified"), backupRunning: map[string]bool{}, backupLocks: filepath.Dir(dbPath), now: unixNow, portAvailable: tcpPortAvailable}
 	vms, _, err := loadRecoverableVMs(ctx, d.conn, d.stderr)
 	if err != nil {
 		d.Close()

@@ -569,6 +569,9 @@ func (r *Runtime) deleteArchiveStage(ctx context.Context, id string) error {
 }
 
 func (r *Runtime) archiveDatabasePath(ctx context.Context) string {
+	if r.dbPath != "" {
+		return r.dbPath
+	}
 	var sequence int
 	var name, path string
 	if r.db.conn.QueryRowContext(ctx, "PRAGMA database_list").Scan(&sequence, &name, &path) != nil {

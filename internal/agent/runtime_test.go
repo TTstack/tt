@@ -120,10 +120,15 @@ func (n *fakeNetwork) AllowOutgoing(context.Context, string) error { return n.ca
 func runtimeFixture(t *testing.T) (*Runtime, *fakeEngine, *fakeStore) {
 	t.Helper()
 	d := testDatabase(t)
+	var seq int
+	var dbName, dbPath string
+	if err := d.conn.QueryRowContext(context.Background(), "PRAGMA database_list").Scan(&seq, &dbName, &dbPath); err != nil {
+		t.Fatal(err)
+	}
 	eng := &fakeEngine{state: model.VmStopped}
 	store := &fakeStore{size: 128 * 1024 * 1024}
 	root := t.TempDir()
-	r := &Runtime{hostID: "host", db: d, engines: []model.Engine{model.Qemu, model.Firecracker, model.Docker, model.Bhyve, model.Jail}, probedCapabilities: capability.LegacyAll, store: store, storage: model.File, imageDir: root + "/images", runtimeDir: root + "/runtime", runDir: root, resource: model.Resource{CPUTotal: 8, MemTotal: 4096, DiskTotal: 16384}, network: &fakeNetwork{tap: true}, portStart: 20000, portEnd: 20010, portAvailable: func(uint16) bool { return true }, engineFactory: func(model.Engine, *engine.ContainerRuntime) (engine.Engine, error) { return eng, nil }, backupRunning: map[string]bool{}, backupLocks: root, now: func() uint64 { return 1000 }}
+	r := &Runtime{hostID: "host", db: d, dbPath: dbPath, engines: []model.Engine{model.Qemu, model.Firecracker, model.Docker, model.Bhyve, model.Jail}, probedCapabilities: capability.LegacyAll, store: store, storage: model.File, imageDir: root + "/images", runtimeDir: root + "/runtime", runDir: root, resource: model.Resource{CPUTotal: 8, MemTotal: 4096, DiskTotal: 16384}, network: &fakeNetwork{tap: true}, portStart: 20000, portEnd: 20010, portAvailable: func(uint16) bool { return true }, engineFactory: func(model.Engine, *engine.ContainerRuntime) (engine.Engine, error) { return eng, nil }, backupRunning: map[string]bool{}, backupLocks: root, now: func() uint64 { return 1000 }}
 	return r, eng, store
 }
 func requestFixture() api.CreateVmReq {
@@ -573,5 +578,12 @@ func TestInitialStoppedEphemeralVMChargesCPUAndMemWhenStarted(t *testing.T) {
 	}
 	if r.resource.CPUUsed != req.CPU+1 || r.resource.MemUsed != req.Mem+128 {
 		t.Fatalf("restarted legacy initial_stopped VM did not charge CPU/Mem: %+v", r.resource)
+	}
+}
+
+func TestArchiveDatabasePathUsesStoredPathWithoutQueryingWriterConn(t *testing.T) {
+	r := &Runtime{dbPath: "/state/agent.db"}
+	if got := r.archiveDatabasePath(context.Background()); got != "/state/agent.db" {
+		t.Fatalf("got %q want /state/agent.db", got)
 	}
 }
