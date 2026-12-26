@@ -20,7 +20,7 @@ import (
 )
 
 const ArchiveManifestLimit = 16 << 10
-const ArchiveOverheadMiB = 80
+const ArchiveOverheadMiB = model.ArchiveOverheadMiB
 
 // ArchiveInput is an opened descriptor paired with a fixed-format member name.
 // Export callers open descriptors under ownership exclusion, then release global
@@ -165,7 +165,7 @@ func ExtractDiskArchive(ctx context.Context, src io.Reader, stage string, expect
 	}
 	compressed.Multistream(false)
 	defer compressed.Close()
-	expandedStream := &io.LimitedReader{R: compressed, N: (int64(maxExpandedMiB) << 20) + ArchiveManifestLimit + 5*512 + 1}
+	expandedStream := &io.LimitedReader{R: compressed, N: (int64(maxExpandedMiB) << 20) + ArchiveManifestLimit + 8*512 + 1}
 	archive := tar.NewReader(expandedStream)
 	header, err := archive.Next()
 	if err != nil {

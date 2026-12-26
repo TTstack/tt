@@ -1,5 +1,10 @@
 package model
 
+const (
+	MaxVolumeMiB       = 1 << 20
+	ArchiveOverheadMiB = MaxVolumeMiB/128 + 8
+)
+
 // DiskArchive is a portable, bounded image/disk transfer manifest. Archive paths
 // are fixed format members, never host-local paths or caller-supplied bindings.
 type DiskArchive struct {

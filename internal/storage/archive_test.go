@@ -150,3 +150,45 @@ func TestArchiveRejectsRawLengthAndTrailingPayload(t *testing.T) {
 		t.Fatal("trailing expanded bytes accepted")
 	}
 }
+
+func TestArchiveOverheadAndThreeMemberUSTARFraming(t *testing.T) {
+	if model.MaxVolumeMiB != 1<<20 || ArchiveOverheadMiB != 8200 {
+		t.Fatalf("unexpected archive bounds: max=%d overhead=%d", model.MaxVolumeMiB, ArchiveOverheadMiB)
+	}
+	var raw bytes.Buffer
+	gz := gzip.NewWriter(&raw)
+	tw := tar.NewWriter(gz)
+	kernelSize := (1 << 20) - 1 // non-512-aligned to exercise tar padding
+	rootfsSize := 1 << 20
+	configSize := int(model.ConfigDiskMiB) << 20
+	base := fmt.Sprintf(`{"version":1,"engine":"firecracker","image":"fixture","format":"raw","size_mib":1,"members":[{"name":"vmlinux","bytes":%d},{"name":"rootfs.ext4","bytes":%d},{"name":"guest-config.ext4","bytes":%d}]}`, kernelSize, rootfsSize, configSize)
+	manifest := append([]byte(base), bytes.Repeat([]byte{' '}, ArchiveManifestLimit-len(base))...)
+	if err := tw.WriteHeader(&tar.Header{Format: tar.FormatUSTAR, Name: "manifest.json", Mode: 0600, Size: int64(len(manifest))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(manifest); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []struct {
+		name string
+		size int
+	}{{"vmlinux", kernelSize}, {"rootfs.ext4", rootfsSize}, {"guest-config.ext4", configSize}} {
+		if err := tw.WriteHeader(&tar.Header{Format: tar.FormatUSTAR, Name: m.name, Mode: 0600, Size: int64(m.size)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(make([]byte, m.size)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(raw.Bytes()))
+	got, err := ExtractDiskArchive(context.Background(), bytes.NewReader(raw.Bytes()), filepath.Join(t.TempDir(), "stage"), digest, int64(raw.Len()), 6)
+	if err != nil || len(got.Members) != 3 {
+		t.Fatalf("valid 3-member USTAR archive with 16 KiB manifest rejected: %+v %v", got, err)
+	}
+}
