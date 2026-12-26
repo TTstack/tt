@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 
 	"github.com/TTstack/tt/internal/model"
 	"github.com/TTstack/tt/internal/netcfg"
@@ -64,6 +65,9 @@ func (p processes) observePID(ctx context.Context, path string, markers []string
 			if err != nil || !found {
 				return false, err
 			}
+			if !utf8.Valid(stat) {
+				return false, fmt.Errorf("process identity invalid UTF-8")
+			}
 			index := bytes.LastIndex(stat, []byte(") "))
 			if index >= 0 && bytes.HasPrefix(stat[index+2:], []byte("Z ")) {
 				return false, nil
@@ -93,7 +97,10 @@ func (p processes) observePID(ctx context.Context, path string, markers []string
 		return 0, err
 	}
 	if found {
-		pid, err := strconv.ParseUint(strings.TrimSpace(string(raw)), 10, 32)
+		if !utf8.Valid(raw) {
+			return 0, fmt.Errorf("read VM PID: invalid UTF-8")
+		}
+		pid, err := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(string(raw)), "+"), 10, 32)
 		if err == nil && pid > 0 && pid <= math.MaxInt32 {
 			yes, err := match(uint32(pid))
 			if err != nil {

@@ -44,3 +44,30 @@ func TestReadOnlyPIDObservationDoesNotRepairFilesAndRetainsUnreadableIdentity(t 
 		t.Fatal("kernel thread was mistaken for owned guest uncertainty", pid, err)
 	}
 }
+
+func TestReadOnlyPIDObservationRejectsInvalidUTF8(t *testing.T) {
+	root := t.TempDir()
+	pidPath := filepath.Join(t.TempDir(), "guest.pid")
+	if err := os.Mkdir(filepath.Join(root, "41"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "41", "cmdline"), []byte{}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "41", "stat"), []byte("41 (\xff) Z 0 0 0 0 0 0"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := processes{root: root}
+	if _, err := p.observePID(context.Background(), pidPath, []string{"/owned/guest.pid"}); err == nil {
+		t.Fatal("non-UTF-8 stat was treated as exited process")
+	}
+
+	cleanRoot := t.TempDir()
+	if err := os.WriteFile(pidPath, []byte("\xff41\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p = processes{root: cleanRoot}
+	if _, err := p.observePID(context.Background(), pidPath, []string{"/owned/guest.pid"}); err == nil {
+		t.Fatal("non-UTF-8 PID file was ignored as absent")
+	}
+}
