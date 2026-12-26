@@ -7,13 +7,16 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/TTstack/tt/internal/model"
 	"github.com/TTstack/tt/internal/runcmd"
@@ -368,6 +371,56 @@ func copyArchiveMember(ctx context.Context, source, target string, existingDevic
 	return output.Sync()
 }
 
+func prevalidateQcow2Header(path string, sizeMiB uint32) error {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return fmt.Errorf("cannot open archive disk")
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("archive disk is not a regular file")
+	}
+	var header [104]byte
+	n, err := file.ReadAt(header[:], 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("cannot read archive disk header")
+	}
+	if n < 72 || !bytes.Equal(header[:4], []byte{'Q', 'F', 'I', 0xfb}) {
+		return fmt.Errorf("archive disk is not a valid qcow2 image")
+	}
+	version := binary.BigEndian.Uint32(header[4:8])
+	if version != 2 && version != 3 {
+		return fmt.Errorf("unsupported qcow2 archive version")
+	}
+	if binary.BigEndian.Uint64(header[8:16]) != 0 || binary.BigEndian.Uint32(header[16:20]) != 0 {
+		return fmt.Errorf("archive disk may not reference a backing file")
+	}
+	clusterBits := binary.BigEndian.Uint32(header[20:24])
+	if clusterBits < 9 || clusterBits > 21 {
+		return fmt.Errorf("archive disk cluster size is invalid")
+	}
+	if binary.BigEndian.Uint64(header[24:32]) != uint64(sizeMiB)<<20 {
+		return fmt.Errorf("archive disk virtual size mismatch")
+	}
+	if binary.BigEndian.Uint32(header[32:36]) != 0 {
+		return fmt.Errorf("archive disk encryption is not admitted")
+	}
+	if version == 3 {
+		if n < 104 {
+			return fmt.Errorf("archive disk qcow2 v3 header is truncated")
+		}
+		if binary.BigEndian.Uint64(header[72:80])&0x06 != 0 {
+			return fmt.Errorf("archive disk contains forbidden incompatible features")
+		}
+		headerLen := binary.BigEndian.Uint32(header[100:104])
+		if headerLen < 104 || headerLen%8 != 0 || uint64(headerLen) > uint64(1)<<clusterBits {
+			return fmt.Errorf("archive disk header length is invalid")
+		}
+	}
+	return nil
+}
+
 // A qcow2 member may never resolve backing files or external data on this host.
 // The virtual size is part of admission, not an attacker-controlled expansion.
 func validateArchiveDisk(ctx context.Context, stage string, manifest model.DiskArchive) error {
@@ -375,6 +428,9 @@ func validateArchiveDisk(ctx context.Context, stage string, manifest model.DiskA
 		return nil
 	}
 	path := filepath.Join(stage, "disk.qcow2")
+	if err := prevalidateQcow2Header(path, manifest.SizeMiB); err != nil {
+		return err
+	}
 	out, err := runcmd.Run(ctx, "qemu-img", "info", "--output=json", "-f", "qcow2", path)
 	if err != nil || !out.Success() {
 		return fmt.Errorf("cannot inspect archive disk")
@@ -386,11 +442,15 @@ func validateArchiveDisk(ctx context.Context, stage string, manifest model.DiskA
 		Encrypted      bool   `json:"encrypted"`
 		FormatSpecific struct {
 			Data struct {
-				DataFile string `json:"data-file"`
+				DataFile string          `json:"data-file"`
+				Encrypt  json.RawMessage `json:"encrypt"`
 			} `json:"data"`
 		} `json:"format-specific"`
 	}
 	if json.Unmarshal(out.Stdout, &info) != nil || info.Size != int64(manifest.SizeMiB)<<20 || info.Backing != "" || info.FullBacking != "" || info.Encrypted || info.FormatSpecific.Data.DataFile != "" {
+		return fmt.Errorf("archive disk is not a standalone admitted image")
+	}
+	if trimmed := bytes.TrimSpace(info.FormatSpecific.Data.Encrypt); len(trimmed) > 0 && string(trimmed) != "null" {
 		return fmt.Errorf("archive disk is not a standalone admitted image")
 	}
 	out, err = runcmd.Run(ctx, "qemu-img", "check", "-f", "qcow2", path)

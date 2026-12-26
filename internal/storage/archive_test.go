@@ -6,9 +6,11 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/TTstack/tt/internal/model"
@@ -190,5 +192,46 @@ func TestArchiveOverheadAndThreeMemberUSTARFraming(t *testing.T) {
 	got, err := ExtractDiskArchive(context.Background(), bytes.NewReader(raw.Bytes()), filepath.Join(t.TempDir(), "stage"), digest, int64(raw.Len()), 6)
 	if err != nil || len(got.Members) != 3 {
 		t.Fatalf("valid 3-member USTAR archive with 16 KiB manifest rejected: %+v %v", got, err)
+	}
+}
+
+func makeQcow2V3Header(sizeMiB uint32) []byte {
+	hdr := make([]byte, 104)
+	copy(hdr[0:4], []byte{'Q', 'F', 'I', 0xfb})
+	binary.BigEndian.PutUint32(hdr[4:8], 3)
+	binary.BigEndian.PutUint32(hdr[20:24], 16)
+	binary.BigEndian.PutUint64(hdr[24:32], uint64(sizeMiB)<<20)
+	binary.BigEndian.PutUint32(hdr[100:104], 104)
+	return hdr
+}
+
+func TestValidateArchiveDiskPrevalidatesQcow2HeaderBeforeQemuImg(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	manifest := model.DiskArchive{Version: 1, Engine: model.Qemu, Format: "qcow2", SizeMiB: 16}
+	cases := []struct {
+		name   string
+		mutate func([]byte)
+		want   string
+	}{
+		{"external-data-file", func(h []byte) { binary.BigEndian.PutUint64(h[72:80], 0x04) }, "forbidden incompatible"},
+		{"corrupt-bit", func(h []byte) { binary.BigEndian.PutUint64(h[72:80], 0x02) }, "forbidden incompatible"},
+		{"backing-offset", func(h []byte) { binary.BigEndian.PutUint64(h[8:16], 104) }, "backing file"},
+		{"backing-size", func(h []byte) { binary.BigEndian.PutUint32(h[16:20], 12) }, "backing file"},
+		{"crypt-luks", func(h []byte) { binary.BigEndian.PutUint32(h[32:36], 2) }, "encryption"},
+		{"size-mismatch", func(h []byte) { binary.BigEndian.PutUint64(h[24:32], 32<<20) }, "virtual size mismatch"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stage := t.TempDir()
+			hdr := makeQcow2V3Header(manifest.SizeMiB)
+			tc.mutate(hdr)
+			if err := os.WriteFile(filepath.Join(stage, "disk.qcow2"), hdr, 0600); err != nil {
+				t.Fatal(err)
+			}
+			err := validateArchiveDisk(context.Background(), stage, manifest)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected %q before qemu-img invocation, got %v", tc.want, err)
+			}
+		})
 	}
 }
