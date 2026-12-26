@@ -912,3 +912,15 @@ func TestAdmissionCountsTheManagedSSHSeedTowardTheFileLimit(t *testing.T) {
 		t.Fatalf("seed-inclusive limit applied without SSH: %s", body)
 	}
 }
+
+func TestChunkedEmptyStopBodyUsesDefaultPolicy(t *testing.T) {
+	s, m := controllerFixture(t)
+	seedController(t, s, m)
+	req := httptest.NewRequest("POST", "/api/envs/env/stop", http.NoBody)
+	req.ContentLength = -1
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("chunked empty stop rejected: %d %s", w.Code, w.Body.String())
+	}
+}

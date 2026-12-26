@@ -293,3 +293,19 @@ func TestCommandFenceAndReplayBeforeHostEffect(t *testing.T) {
 		t.Fatal("legacy command bypassed fence", out.Code, e.creates)
 	}
 }
+
+func TestAgentChunkedEmptyStopBodyUsesDefaultPolicy(t *testing.T) {
+	s, _, _ := serverFixture(t)
+	vm := vmFixture("vm-stop")
+	vm.State = model.VmStopped
+	if err := saveVM(context.Background(), s.runtime.db.conn, &vm); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "/api/vms/vm-stop/stop", http.NoBody)
+	req.ContentLength = -1
+	w := httptest.NewRecorder()
+	s.Handler(nil).ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("agent chunked empty stop rejected: %d %s", w.Code, w.Body.String())
+	}
+}

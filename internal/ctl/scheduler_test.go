@@ -223,3 +223,21 @@ func TestScheduleEnvironmentUsesShadowResourcesAndStableTieOrder(t *testing.T) {
 		t.Fatal(result, err)
 	}
 }
+
+func TestPlaceVMDiagnosticsReportPinnedHostAndStorageProtocol(t *testing.T) {
+	other := managedHost()
+	other.ID = "other"
+	disk := uint32(16)
+	_, err := PlaceVM([]model.Host{other}, api.VmSpec{Image: "ubuntu", Engine: model.Qemu, Disk: &disk, HostID: "missing"}, HostImages{"other": {"ubuntu": true}})
+	if err == nil || !strings.Contains(err.Error(), "pinned host missing") {
+		t.Fatalf("expected pinned host diagnostic, got %v", err)
+	}
+	legacy := managedHost()
+	legacy.ID = "legacy"
+	legacy.Capabilities = model.List[string]{}
+	legacy.StorageFeatures = nil
+	_, err = PlaceVM([]model.Host{legacy}, api.VmSpec{Image: "ubuntu", Engine: model.Qemu, Disk: &disk, DurableRoot: true}, HostImages{"legacy": {"ubuntu": true}})
+	if err == nil || !strings.Contains(err.Error(), "persistent disk protocol unavailable") {
+		t.Fatalf("expected storage protocol diagnostic, got %v", err)
+	}
+}

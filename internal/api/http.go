@@ -174,6 +174,25 @@ func WriteText(w http.ResponseWriter, status int, text string) {
 
 const JSONBodyLimit = 2 * 1024 * 1024
 
+// ReadOptionalJSON treats a genuinely empty body (including chunked zero-byte
+// requests where ContentLength is -1) as the zero value before enforcing ReadJSON.
+func ReadOptionalJSON[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
+	var zero T
+	if r.Body == nil {
+		return zero, true
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, JSONBodyLimit+1))
+	if err != nil {
+		WriteText(w, 400, "Failed to buffer the request body: "+err.Error())
+		return zero, false
+	}
+	if len(data) == 0 {
+		return zero, true
+	}
+	r.Body = io.NopCloser(bytes.NewReader(data))
+	return ReadJSON[T](w, r)
+}
+
 func ReadJSON[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
 	var value T
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))

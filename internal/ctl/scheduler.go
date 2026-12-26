@@ -74,8 +74,8 @@ func PlaceVM(hosts []model.Host, spec api.VmSpec, images HostImages) (Placement,
 	if err != nil {
 		return Placement{}, err
 	}
+	managed := spec.DurableRoot || spec.RootVolumeID != "" || len(spec.DataVolumeIDs) > 0 || spec.InitialStopped
 	supports := func(host model.Host) bool {
-		managed := spec.DurableRoot || spec.RootVolumeID != "" || len(spec.DataVolumeIDs) > 0 || spec.InitialStopped
 		return capability.RequireHost(host, spec.Engine, requirements) == nil && (!managed || host.StorageFeatures.SupportsVolumes())
 	}
 	candidates := []model.Host{}
@@ -93,6 +93,9 @@ func PlaceVM(hosts []model.Host, spec api.VmSpec, images HostImages) (Placement,
 		badDisk := false
 		reasons := []string{}
 		for _, host := range hosts {
+			if spec.HostID != "" && spec.HostID != host.ID {
+				continue
+			}
 			if host.State != model.HostOnline {
 				continue
 			}
@@ -105,6 +108,10 @@ func PlaceVM(hosts []model.Host, spec api.VmSpec, images HostImages) (Placement,
 				reasons = append(reasons, host.ID+": "+err.Error())
 				continue
 			}
+			if managed && !host.StorageFeatures.SupportsVolumes() {
+				reasons = append(reasons, host.ID+": persistent disk protocol unavailable")
+				continue
+			}
 			withCapabilities++
 			disk, ok := diskReservation(spec, host)
 			if !ok {
@@ -112,6 +119,9 @@ func PlaceVM(hosts []model.Host, spec api.VmSpec, images HostImages) (Placement,
 			} else if host.Resource.CanFit(cpu, mem, placementDiskCharge(spec, disk)) {
 				withResources++
 			}
+		}
+		if online == 0 && spec.HostID != "" {
+			return Placement{}, fmt.Errorf("pinned host %s is unavailable or offline", spec.HostID)
 		}
 		if withEngine > 0 && withCapabilities == 0 {
 			return Placement{}, fmt.Errorf("no online agent supports the requested capabilities: %s", strings.Join(reasons, "; "))

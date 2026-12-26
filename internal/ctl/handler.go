@@ -136,9 +136,9 @@ func (s *Server) envHTTP(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) changeHTTP(w http.ResponseWriter, r *http.Request, action string) {
 	var options model.StopOptions
-	if action == "stop" && r.ContentLength != 0 {
+	if action == "stop" {
 		var ok bool
-		options, ok = api.ReadJSON[model.StopOptions](w, r)
+		options, ok = api.ReadOptionalJSON[model.StopOptions](w, r)
 		if !ok {
 			return
 		}

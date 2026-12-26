@@ -214,13 +214,9 @@ func (s *Server) vm(w http.ResponseWriter, request *http.Request) {
 	}
 }
 func (s *Server) stopVM(w http.ResponseWriter, request *http.Request) {
-	var options model.StopOptions
-	if request.ContentLength != 0 {
-		var ok bool
-		options, ok = api.ReadJSON[model.StopOptions](w, request)
-		if !ok {
-			return
-		}
+	options, ok := api.ReadOptionalJSON[model.StopOptions](w, request)
+	if !ok {
+		return
 	}
 	_, err := mutate(s, func(ctx context.Context, r *Runtime) (model.Unit, error) {
 		return model.Unit{}, r.StopVM(ctx, request.PathValue("id"), options)
