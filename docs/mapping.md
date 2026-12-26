@@ -64,9 +64,9 @@ to break an underlying import cycle. Codecs and pure defaults belong with types.
 
 | Rust file | Go files | Notes |
 |---|---|---|
-| `agent/src/main.rs` | `cmd/tt-agent/main.go` | startup order, loops, routing |
+| `agent/src/main.rs` | `cmd/tt-agent/main.go` + `internal/agent/service.go` | startup order, loops, routing |
 | `agent/src/config.rs` | `internal/agent/config.go` | flags, auto-detection |
-| `agent/src/auth.rs` | `internal/auth/middleware.go` | shared with the controller |
+| `agent/src/auth.rs` | `internal/auth/auth.go` | shared with the controller |
 | `agent/src/handler.rs` | `internal/agent/server.go` | routes, image catalog |
 | `agent/src/runtime.rs` | `internal/agent/runtime.go` (+ `db.go`, `lifecycle.go`, `bindings.go`) | lifecycle, reconcile, bindings |
 | `agent/src/backup.rs` | `internal/agent/backup.go` | claim/admit/finish, cleanup |
@@ -76,9 +76,9 @@ to break an underlying import cycle. Codecs and pure defaults belong with types.
 
 | Rust file | Go files | Notes |
 |---|---|---|
-| `ctl/src/main.rs` | `cmd/tt-ctl/main.go` | startup, loops, routing |
+| `ctl/src/main.rs` | `cmd/tt-ctl/main.go` + `internal/ctl/service.go` | startup, loops, routing |
 | `ctl/src/config.rs` | `internal/ctl/config.go` | four flags (`--listen`, `--data-dir`, `--api-key`, `--authority-file`) |
-| `ctl/src/auth.rs` | `internal/auth/middleware.go` | shared |
+| `ctl/src/auth.rs` | `internal/auth/auth.go` | shared |
 | `ctl/src/db.rs` | `internal/ctl/db.go` | schema v9 (migration from v5), detach |
 | `ctl/src/scheduler.rs` | `internal/ctl/scheduler.go` | placement rules |
 | `ctl/src/handler.rs` | `internal/ctl/handler.go` (+ `environment.go`, `hosts.go`, `images.go`, `resize.go`, `refresh.go`) | endpoints, state machine |
