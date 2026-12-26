@@ -36,7 +36,7 @@ Operator guides:
   changes a wire field, schema version, path or printed output must be recorded there.
 - **AI-assisted maintenance**: [AGENTS.md](../AGENTS.md) →
   [ai-workflow.md](ai-workflow.md) → [ai-review.md](ai-review.md), then only the
-  subsystem guides needed for the selected task. Use the six `.agents/skills/`
+  subsystem guides needed for the selected task. Use the seven `.agents/skills/`
   entrypoints explicitly when their review/fix/commit/tidy behavior is intended.
 
 ## Source of truth
