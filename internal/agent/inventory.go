@@ -274,6 +274,10 @@ func (s *Server) physicalInventory(ctx context.Context) (model.PhysicalInventory
 			if err != nil {
 				return snapshot, diskError("unknown", "inventory_unavailable", "image capacity could not be established")
 			}
+		} else if store.Name() == "zvol" && entry.Type == "snapshot" {
+			if _, snap, ok := strings.Cut(entry.Name, "@"); ok && snap == storage.CloneSnapshot {
+				entry.LogicalBytes = 0
+			}
 		}
 		if err = addPhysical("image", id, "images/"+entry.Name, entry); err != nil {
 			return snapshot, err

@@ -152,3 +152,59 @@ func TestInventoryPagingUsesOneCapturedIdentityAndBoundedPages(t *testing.T) {
 		t.Fatal("identity-less cursor was accepted", invalid.Code)
 	}
 }
+
+func TestZvolCachedImageDoesNotDoubleCountCloneSnapshot(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("physical process inventory is supported only on Linux")
+	}
+	s, _, _ := serverFixture(t)
+	s.runtime.store = storage.ZvolStore{}
+	s.runtime.storage = model.Zvol
+	s.runtime.runtimeDir = "tank/runtime"
+	s.runtime.imageDir = "tank/images"
+	s.imageDir = s.runtime.imageDir
+	s.runtime.runDir = t.TempDir()
+	mount := t.TempDir()
+	id := "sha256-" + strings.Repeat("a", 64) + "-g1"
+	volBytes := uint64(64 << 20)
+	bin := t.TempDir()
+	script := "#!/bin/sh\n" +
+		"case \"$1\" in\n" +
+		"  get)\n" +
+		"    case \"$5\" in\n" +
+		"      mountpoint) printf '%s\\n' '" + mount + "' ;;\n" +
+		"      mounted) printf 'yes\\n' ;;\n" +
+		"    esac ;;\n" +
+		"  list)\n" +
+		"    target=\"$8\"\n" +
+		"    if [ \"$target\" = \"tank/images\" ]; then\n" +
+		"      printf 'tank/images\\tfilesystem\\t0\\t0\\t-\\n'\n" +
+		"      printf 'tank/images/" + id + "\\tvolume\\t0\\t67108864\\t67108864\\n'\n" +
+		"      printf 'tank/images/" + id + "@ttsnap\\tsnapshot\\t0\\t67108864\\t67108864\\n'\n" +
+		"    else\n" +
+		"      printf 'tank/runtime\\tfilesystem\\t0\\t0\\t-\\n'\n" +
+		"    fi ;;\n" +
+		"esac\n"
+	if err := os.WriteFile(filepath.Join(bin, "zfs"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	intent := archiveIntent{ID: id, Digest: strings.Repeat("a", 64), Image: true, State: "ready", Phase: "ready", ExpandedMiB: 64}
+	if err := saveDisk(context.Background(), s.runtime.db.conn, "archive_imports", id, intent); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := s.physicalInventory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range snapshot.Items {
+		if item.Kind == "image" && item.ID == id {
+			want := capacityMiB(volBytes)
+			if item.CapacityMiB != want {
+				t.Fatalf("zvol cached image double-counted @ttsnap: got %d want %d", item.CapacityMiB, want)
+			}
+			return
+		}
+	}
+	t.Fatalf("cached image %s missing from inventory: %+v", id, snapshot.Items)
+}
