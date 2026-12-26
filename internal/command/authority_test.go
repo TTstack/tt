@@ -176,3 +176,21 @@ func TestRecoveryGateAndUnavailableAuthorityFailClosed(t *testing.T) {
 		t.Fatal("unavailable authority became permission")
 	}
 }
+
+func TestAuthorityRejectsZeroSequenceToken(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "authority.json")
+	state := AuthorityState{Version: 1, ID: uuid.NewString(), Epoch: 2, Phase: "fenced", Key: uuid.NewString()}
+	writeAuthority(t, path, state)
+	journal, closeDB := journalFixture(t, ":memory:")
+	defer closeDB()
+	if err := journal.SetAuthority(path); err != nil {
+		t.Fatal(err)
+	}
+	activateJournalFixture(t, journal.Authority)
+	calls := 0
+	handler := journal.Wrap(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls++ }), func(*http.Request) bool { return true }, func(*http.Request, []byte) (string, error) { return "subject-g1", nil })
+	envelope := Envelope{Authority: state.ID, Epoch: 2, Subject: "subject-g1", Generation: 1, Token: 2 << EpochSequenceBits, Key: "zero-seq", Fingerprint: strings.Repeat("b", 64)}
+	if result := commandRequest(handler, envelope); result.Code != 400 || calls != 0 || !strings.Contains(result.Body.String(), "invalid_identity") {
+		t.Fatalf("zero sequence token admitted: code=%d calls=%d body=%s", result.Code, calls, result.Body.String())
+	}
+}

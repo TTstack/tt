@@ -123,6 +123,9 @@ func (s *Journal) validateAuthority(cmd Envelope, recovery bool) error {
 	if cmd.Authority != state.ID || cmd.Epoch != state.Epoch || cmd.Token>>EpochSequenceBits != state.Epoch {
 		return authorityError("state", "stale_epoch")
 	}
+	if cmd.Token&((1<<EpochSequenceBits)-1) == 0 {
+		return authorityError("terminal", "invalid_identity")
+	}
 	if recovery {
 		return nil
 	}

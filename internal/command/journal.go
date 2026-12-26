@@ -132,7 +132,7 @@ func (s *Journal) Wrap(next http.Handler, supports func(*http.Request) bool, res
 		body := data
 		var cmd Envelope
 		if raw != "" {
-			if json.Unmarshal([]byte(raw), &cmd) != nil || cmd.Subject != subject || cmd.Generation == 0 || cmd.Token == 0 || cmd.Token > 1<<63-1 || cmd.Key == "" || len(cmd.Key) > s.keyLimit() || len(cmd.Fingerprint) != 64 || !strings.HasSuffix(subject, "-g"+strconv.FormatUint(cmd.Generation, 10)) {
+			if json.Unmarshal([]byte(raw), &cmd) != nil || cmd.Subject != subject || cmd.Generation == 0 || cmd.Token == 0 || cmd.Token > 1<<63-1 || (s.Authority != nil && cmd.Token&((1<<EpochSequenceBits)-1) == 0) || cmd.Key == "" || len(cmd.Key) > s.keyLimit() || len(cmd.Fingerprint) != 64 || !strings.HasSuffix(subject, "-g"+strconv.FormatUint(cmd.Generation, 10)) {
 				commandError(w, 400, "terminal", "invalid_identity")
 				return
 			}

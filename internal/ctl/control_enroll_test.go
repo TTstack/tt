@@ -40,7 +40,7 @@ func TestFenceReplayFinishesInventoryPhase(t *testing.T) {
 	if err := os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	envelope := command.Envelope{Authority: state.ID, Epoch: 1, Subject: "control-" + state.ID + "-g1", Generation: 1, Token: 1 << command.EpochSequenceBits, Key: fence.Key, Fingerprint: strings.Repeat("a", 64)}
+	envelope := command.Envelope{Authority: state.ID, Epoch: 1, Subject: "control-" + state.ID + "-g1", Generation: 1, Token: (1 << command.EpochSequenceBits) | 1, Key: fence.Key, Fingerprint: strings.Repeat("a", 64)}
 	request := httptest.NewRequest(http.MethodPost, "/api/control/fence", nil)
 	request = request.WithContext(command.WithContext(request.Context(), envelope))
 	response := httptest.NewRecorder()
