@@ -216,6 +216,24 @@ func (r *Runtime) ResizeVM(ctx context.Context, id string, target model.VmResour
 		if target.Disk < root.SizeMiB {
 			return nil, fmt.Errorf("disk shrinking is not supported")
 		}
+		if target.Disk > 1<<20 {
+			return nil, diskError("terminal", "volume_shrink", "volume size must grow within the supported range")
+		}
+		if err := r.archiveGuard(root.ID); err != nil {
+			return nil, err
+		}
+		if root.State != "ready" && root.State != "attached" && root.State != "growing" {
+			return nil, diskError("state", "volume_busy", "volume has unsettled work")
+		}
+		if root.PendingGroup != "" {
+			return nil, diskError("state", "checkpoint_busy", "workspace checkpoint fences disk mutation")
+		}
+		if root.PendingSnapshot != "" {
+			return nil, diskError("state", "volume_busy", "checkpoint writer is unsettled")
+		}
+		if root.State == "growing" && target.Disk != root.SizeMiB {
+			return nil, diskError("state", "volume_busy", "retry the recorded growth before another update")
+		}
 	}
 	if err := r.recount(ctx); err != nil {
 		return nil, err
@@ -228,7 +246,7 @@ func (r *Runtime) ResizeVM(ctx context.Context, id string, target model.VmResour
 	if !r.resource.CanFit(target.CPU, vm.Engine.MemoryReservation(target.Mem), diskCharge) {
 		return nil, fmt.Errorf("insufficient resources for resource update")
 	}
-	if vm.PendingResources == nil && vm.CPU == target.CPU && vm.Mem == target.Mem && vm.Options.RequestedDisk == target.Disk && vm.Disk == disk {
+	if vm.PendingResources == nil && (root == nil || root.State != "growing") && vm.CPU == target.CPU && vm.Mem == target.Mem && vm.Options.RequestedDisk == target.Disk && vm.Disk == disk {
 		return vm, nil
 	}
 	// A Firecracker resize grows the backing disk before the ext4 filesystem.

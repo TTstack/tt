@@ -218,3 +218,78 @@ func TestDeletePlanWithoutExecutorRowSettlesOnlyAfterSuccessfulDeleteACK(t *test
 		t.Fatal(observed, failure)
 	}
 }
+
+func TestManagedRootResizeUsesVolumeDeltaAndPreservesClassifiedFailure(t *testing.T) {
+	ctx := context.Background()
+	reject := false
+	agentVM := vmRecord("vm", "env", "host")
+	agentVM.State = model.VmStopped
+	agentVM.Disk = 200
+	agentVM.Options.RootManaged = true
+	agentVM.Options.RootVolumeID = "root-g1"
+	agentVM.Options.RequestedDisk = 200
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/api/info":
+			host := managedHost()
+			host.Capabilities = model.List[string]{"qemu_resources"}
+			host.Resource.DiskTotal = 350
+			host.Resource.DiskUsed = (model.Volume{Image: "ubuntu", SizeMiB: 200, State: "attached"}).ReservedMiB()
+			api.WriteJSON(w, 200, api.Success(api.AgentInfo{HostID: "host", Resource: host.Resource, Storage: model.File, Engines: host.Engines, Images: host.Images, ImageSizes: host.ImageSizes, Capabilities: host.Capabilities, CapabilityReport: host.CapabilityReport, StorageFeatures: host.StorageFeatures}))
+		case r.Method == "GET" && r.URL.Path == "/api/vms":
+			api.WriteJSON(w, 200, api.Success(model.List[model.Vm]{agentVM}))
+		case r.Method == "POST" && r.URL.Path == "/api/vms/vm/resources":
+			if reject {
+				api.WriteJSON(w, 409, api.Resp[model.Vm]{Failure: &api.BoundaryError{Class: "state", Code: "checkpoint_busy", Message: "checkpoint busy"}})
+				return
+			}
+			agentVM.CPU = 1
+			agentVM.Mem = 128
+			agentVM.Disk = 250
+			agentVM.Options.RequestedDisk = 250
+			api.WriteJSON(w, 200, api.Success(agentVM))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer agent.Close()
+	s := newServer(testDB(t), nil)
+	host := managedHost()
+	host.Capabilities = model.List[string]{"qemu_resources"}
+	host.Addr = strings.TrimPrefix(agent.URL, "http://")
+	host.Resource.DiskTotal = 350
+	root := model.Volume{ID: "root-g1", HostID: "host", Owner: "owner", Generation: 1, SizeMiB: 200, Engine: model.Qemu, Image: "ubuntu", Format: "qcow2", State: "attached", Phase: "ready", AttachedTo: "vm", AttachedEnv: "env"}
+	host.Resource.DiskUsed = root.ReservedMiB()
+	env := envRecord("env")
+	env.State = model.EnvStopped
+	env.VmIds = model.List[string]{"vm"}
+	vm := agentVM
+	if err := s.db.PutHost(ctx, &host); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.PutVolume(ctx, &root); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.PutEnvironment(ctx, &env, []model.Vm{vm}, nil); err != nil {
+		t.Fatal(err)
+	}
+	reject = true
+	_, apiErr := s.resizeVM(ctx, "vm", model.VmResources{CPU: 1, Mem: 128, Disk: 250})
+	if apiErr == nil || apiErr.Status != 409 || apiErr.Failure == nil || apiErr.Failure.Code != "checkpoint_busy" {
+		t.Fatalf("expected classified checkpoint_busy, got %+v", apiErr)
+	}
+	storedVM, err := s.db.GetVM(ctx, "vm")
+	storedRoot, rootErr := s.db.GetVolume(ctx, root.ID)
+	if err != nil || rootErr != nil || storedVM.PendingResources != nil || storedRoot.PendingSizeMiB != 0 || storedRoot.SizeMiB != 200 {
+		t.Fatalf("state not rolled back cleanly: %+v %+v %v %v", storedVM, storedRoot, err, rootErr)
+	}
+	reject = false
+	confirmed, apiErr := s.resizeVM(ctx, "vm", model.VmResources{CPU: 1, Mem: 128, Disk: 250})
+	if apiErr != nil || confirmed.Disk != 250 {
+		t.Fatalf("expected managed resize success on tight budget: %+v %+v", confirmed, apiErr)
+	}
+	storedRoot, err = s.db.GetVolume(ctx, root.ID)
+	if err != nil || storedRoot.SizeMiB != 250 || storedRoot.PendingSizeMiB != 0 || storedRoot.State != "attached" {
+		t.Fatalf("root volume not updated after resize: %+v %v", storedRoot, err)
+	}
+}

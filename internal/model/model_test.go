@@ -130,3 +130,24 @@ func TestCLIEnumCaseFoldingIsASCIIOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedRootPendingResizeDoesNotDuplicateDiskReservation(t *testing.T) {
+	vm := Vm{
+		Engine:           Firecracker,
+		Disk:             204,
+		PendingResources: &VmResources{CPU: 2, Mem: 256, Disk: 512},
+		Options: VmOptions{
+			RootManaged:       true,
+			GuestConfigDigest: ptr("digest"),
+		},
+	}
+	if got := vm.ReservedDisk(); got != ConfigDiskMiB {
+		t.Fatalf("managed root duplicated pending disk: got %d want %d", got, ConfigDiskMiB)
+	}
+	vm.Options.RootDiskCharge = 200
+	if got := vm.ReservedDisk(); got != 200+ConfigDiskMiB {
+		t.Fatalf("uninitialized managed root lost root charge: got %d want %d", got, 200+ConfigDiskMiB)
+	}
+}
+
+func ptr(s string) *string { return &s }

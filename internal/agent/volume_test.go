@@ -302,6 +302,52 @@ func TestManagedRootResizeChargesTheVolume(t *testing.T) {
 	}
 }
 
+func TestManagedRootResizeChecksBoundsAndVolumeStateWithoutBricking(t *testing.T) {
+	r, _, _ := managedFixture(t)
+	r.resource.DiskTotal = 2 << 20
+	request := requestFixture()
+	request.EnvID = "workspace-g1"
+	request.DurableRoot = true
+	request.RootVolumeID = "root-g1"
+	request.InitialStopped = true
+	request.Disk = 200
+	ctx := managedContext(request.EnvID, 1)
+	vm, err := r.CreateVM(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Tight budget fitting +50 MiB delta (not full 250 MiB double-charge).
+	r.resource.DiskTotal = 400
+	if _, err := r.ResizeVM(ctx, vm.ID, model.VmResources{CPU: 1, Mem: 128, Disk: 250}); err != nil {
+		t.Fatalf("tight-budget managed root resize failed: %v", err)
+	}
+	r.resource.DiskTotal = 2 << 20
+	if _, err := r.ResizeVM(ctx, vm.ID, model.VmResources{CPU: 1, Mem: 128, Disk: (1 << 20) + 1}); err == nil {
+		t.Fatal("oversized managed root resize succeeded")
+	}
+	stored, err := loadVM(ctx, r.db.conn, vm.ID)
+	if err != nil || stored.PendingResources != nil {
+		t.Fatalf("rejected resize bricked VM with PendingResources: %+v %v", stored, err)
+	}
+	// Busy checkpoint guard prevents persisting PendingResources.
+	root, err := r.volume(ctx, request.RootVolumeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root.PendingGroup = "cp-g1"
+	if err := r.saveVolume(ctx, root); err != nil {
+		t.Fatal(err)
+	}
+	var typed *api.BoundaryError
+	if _, err := r.ResizeVM(ctx, vm.ID, model.VmResources{CPU: 1, Mem: 128, Disk: 300}); !errors.As(err, &typed) || typed.Code != "checkpoint_busy" {
+		t.Fatalf("expected checkpoint_busy, got %v", err)
+	}
+	stored, err = loadVM(ctx, r.db.conn, vm.ID)
+	if err != nil || stored.PendingResources != nil {
+		t.Fatalf("checkpoint-busy resize left PendingResources: %+v %v", stored, err)
+	}
+}
+
 func TestCheckpointIdentityDoesNotReleaseAnotherDisk(t *testing.T) {
 	r, _, _ := managedFixture(t)
 	create := func(id, env, root string) {
