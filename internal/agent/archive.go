@@ -346,7 +346,7 @@ func (s *Server) importArchiveHTTP(w http.ResponseWriter, request *http.Request)
 		return
 	}
 	if image {
-		s.RefreshImages(request.Context())
+		s.RefreshImages(s.workCtx)
 	}
 	s.archiveImportReply(w, request, image)
 }
@@ -685,7 +685,7 @@ func (s *Server) deleteImageCacheHTTP(w http.ResponseWriter, request *http.Reque
 		failure(w, err)
 		return
 	}
-	s.RefreshImages(request.Context())
+	s.RefreshImages(s.workCtx)
 	api.WriteJSON(w, 200, api.Empty())
 }
 

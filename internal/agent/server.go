@@ -37,6 +37,7 @@ type Server struct {
 	backupEnabled     bool
 	backupUnsupported *string
 	imageDir          string
+	catalogMu         sync.Mutex
 	imagesMu          sync.RWMutex
 	images            imageCatalog
 	workCtx           context.Context
@@ -317,6 +318,8 @@ func (s *Server) backupRequest(w http.ResponseWriter, request *http.Request, act
 	backupReply(w, view, err)
 }
 func (s *Server) RefreshImages(ctx context.Context) {
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
 	result := make(chan imageCatalog, 1)
 	go func() {
 		store, err := s.catalogStore()

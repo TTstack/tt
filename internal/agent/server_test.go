@@ -309,3 +309,59 @@ func TestAgentChunkedEmptyStopBodyUsesDefaultPolicy(t *testing.T) {
 		t.Fatalf("agent chunked empty stop rejected: %d %s", w.Code, w.Body.String())
 	}
 }
+
+type orderedCatalogStore struct {
+	*fakeStore
+	mu     sync.Mutex
+	calls  int
+	active int
+	maxAct int
+	first  chan struct{}
+	gate   chan struct{}
+}
+
+func (s *orderedCatalogStore) ListImages(context.Context, string) ([]string, error) {
+	s.mu.Lock()
+	s.calls++
+	n := s.calls
+	s.active++
+	if s.active > s.maxAct {
+		s.maxAct = s.active
+	}
+	s.mu.Unlock()
+	if n == 1 {
+		close(s.first)
+		<-s.gate
+	}
+	s.mu.Lock()
+	s.active--
+	s.mu.Unlock()
+	if n == 1 {
+		return []string{"stale"}, nil
+	}
+	return []string{"fresh"}, nil
+}
+
+func TestRefreshImagesSerializesConcurrentScans(t *testing.T) {
+	s, _, base := serverFixture(t)
+	store := &orderedCatalogStore{fakeStore: base, first: make(chan struct{}), gate: make(chan struct{})}
+	s.catalogStore = func() (storage.ImageStore, error) { return store, nil }
+	s.catalogSlowAfter = time.Second
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); s.RefreshImages(context.Background()) }()
+	<-store.first
+	go func() { defer wg.Done(); s.RefreshImages(context.Background()) }()
+	time.Sleep(20 * time.Millisecond)
+	close(store.gate)
+	wg.Wait()
+	if store.maxAct != 1 {
+		t.Fatalf("RefreshImages overlapped scans: maxActive=%d", store.maxAct)
+	}
+	s.imagesMu.RLock()
+	got := append([]string{}, s.images.images...)
+	s.imagesMu.RUnlock()
+	if len(got) != 1 || got[0] != "fresh" {
+		t.Fatalf("older scan overwrote newer catalog: %v", got)
+	}
+}
