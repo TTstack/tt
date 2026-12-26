@@ -6,6 +6,8 @@ import (
 	"github.com/TTstack/tt/internal/capability"
 	"slices"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/TTstack/tt/internal/api"
@@ -320,12 +322,21 @@ func (s *Server) mutateVolume(ctx context.Context, id, method, suffix string, bo
 	}
 	return observed, failure
 }
+func checkpointGeneration(id string) uint64 {
+	index := strings.LastIndex(id, "-g")
+	if index < 0 {
+		return 0
+	}
+	n, _ := strconv.ParseUint(id[index+2:], 10, 64)
+	return n
+}
 func (s *Server) snapshotVolume(ctx context.Context, id, checkpoint string) (model.VolumeSnapshot, *APIError) {
 	source, failure := s.getVolume(ctx, id)
 	if failure != nil {
 		return model.VolumeSnapshot{}, failure
 	}
-	if model.ValidateName(checkpoint, "checkpoint") != nil {
+	gen := checkpointGeneration(checkpoint)
+	if model.ValidateName(checkpoint, "checkpoint") != nil || gen == 0 || !strings.HasSuffix(checkpoint, fmt.Sprintf("-g%d", gen)) {
 		return model.VolumeSnapshot{}, diskAPIError("terminal", "invalid_snapshot", "invalid checkpoint identity")
 	}
 	s.dbMu.Lock()
@@ -337,7 +348,7 @@ func (s *Server) snapshotVolume(ctx context.Context, id, checkpoint string) (mod
 		} else if host == nil || !host.Resource.CanFit(0, 0, source.ReservedMiB()) {
 			err = &api.BoundaryError{Class: "transient", Code: "capacity_exceeded", Message: "insufficient checkpoint capacity"}
 		} else {
-			known = &model.VolumeSnapshot{ID: checkpoint, VolumeID: id, Owner: source.Owner, HostID: source.HostID, Generation: source.Generation, Source: source, State: "creating", Phase: "reserved", CreatedAt: s.now()}
+			known = &model.VolumeSnapshot{ID: checkpoint, VolumeID: id, Owner: source.Owner, HostID: source.HostID, Generation: gen, Source: source, State: "creating", Phase: "reserved", CreatedAt: s.now()}
 			host.Resource.DiskUsed = model.SatAdd(host.Resource.DiskUsed, source.ReservedMiB())
 			err = s.db.transaction(ctx, "checkpoint admission", func(tx *DB) error {
 				if e := tx.PutVolumeSnapshot(ctx, known); e != nil {

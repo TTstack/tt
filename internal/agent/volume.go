@@ -419,7 +419,8 @@ func (r *Runtime) DeleteVolume(ctx context.Context, id string) error {
 	return r.recount(ctx)
 }
 func (r *Runtime) SnapshotVolume(ctx context.Context, id, snapshotID string) (*model.VolumeSnapshot, error) {
-	if model.ValidateName(snapshotID, "snapshot") != nil {
+	gen := volumeGeneration(snapshotID)
+	if model.ValidateName(snapshotID, "snapshot") != nil || gen == 0 || !strings.HasSuffix(snapshotID, fmt.Sprintf("-g%d", gen)) {
 		return nil, diskError("terminal", "invalid_snapshot", "invalid checkpoint identity")
 	}
 	v, err := r.volume(ctx, id)
@@ -466,7 +467,7 @@ func (r *Runtime) SnapshotVolume(ctx context.Context, id, snapshotID string) (*m
 		if !r.resource.CanFit(0, 0, v.ReservedMiB()) {
 			return nil, diskError("transient", "capacity_exceeded", "insufficient checkpoint capacity")
 		}
-		point = &model.VolumeSnapshot{ID: snapshotID, VolumeID: id, Owner: v.Owner, HostID: r.hostID, Generation: v.Generation, State: "creating", Phase: "reserved", Source: *v, CreatedAt: r.now()}
+		point = &model.VolumeSnapshot{ID: snapshotID, VolumeID: id, Owner: v.Owner, HostID: r.hostID, Generation: gen, State: "creating", Phase: "reserved", Source: *v, CreatedAt: r.now()}
 		if err = r.saveSnapshot(ctx, point); err != nil {
 			return nil, err
 		}

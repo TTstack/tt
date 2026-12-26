@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/TTstack/tt/internal/api"
 	"github.com/TTstack/tt/internal/command"
@@ -15,8 +17,12 @@ import (
 const checkpointSchema = `CREATE TABLE checkpoint_freezes(vm TEXT PRIMARY KEY,point TEXT NOT NULL UNIQUE,data TEXT NOT NULL);`
 
 func (r *Runtime) freeze(ctx context.Context, id, point string) (model.FrozenVM, error) {
-	if model.ValidateName(point, "checkpoint") != nil {
+	gen := volumeGeneration(point)
+	if model.ValidateName(point, "checkpoint") != nil || gen == 0 || !strings.HasSuffix(point, fmt.Sprintf("-g%d", gen)) {
 		return model.FrozenVM{}, diskError("terminal", "invalid_snapshot", "invalid checkpoint identity")
+	}
+	if envelope, ok := command.FromContext(ctx); ok && envelope.Generation != gen {
+		return model.FrozenVM{}, diskError("terminal", "invalid_snapshot", "checkpoint identity must carry its source generation")
 	}
 	var existingPoint, raw string
 	err := r.db.conn.QueryRowContext(ctx, "SELECT point,data FROM checkpoint_freezes WHERE vm=?1", id).Scan(&existingPoint, &raw)

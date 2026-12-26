@@ -375,3 +375,33 @@ func TestManagedEnvironmentRejectsUnsupportedEngineAndManagedRootSSHBeforePlan(t
 		}
 	}
 }
+
+func TestSnapshotAndRecoveryPointRequireGenerationSuffix(t *testing.T) {
+	ctx := command.WithContext(context.Background(), command.Envelope{Subject: "vol-g1", Generation: 1, Token: 1, Key: "k", Fingerprint: strings.Repeat("a", 64)})
+	vol := model.Volume{ID: "vol-g1", HostID: "host", Owner: "o", Generation: 1, SizeMiB: 16, Format: "raw", State: "ready", Phase: "ready"}
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		api.WriteJSON(w, 200, api.Success(vol))
+	}))
+	defer agent.Close()
+	s := newServer(testDB(t), nil)
+	host := managedHost()
+	host.Addr = strings.TrimPrefix(agent.URL, "http://")
+	if err := s.db.PutHost(ctx, &host); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.PutVolume(ctx, &vol); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"snap1", "snap-g0", "snap-g01"} {
+		if _, apiErr := s.snapshotVolume(ctx, vol.ID, bad); apiErr == nil || apiErr.Failure == nil || apiErr.Failure.Code != "invalid_snapshot" {
+			t.Fatalf("snapshotVolume accepted %q: %+v", bad, apiErr)
+		}
+	}
+	rpCtx := command.WithContext(context.Background(), command.Envelope{Subject: "env-g1", Generation: 1, Token: 1, Key: "k", Fingerprint: strings.Repeat("b", 64)})
+	if _, apiErr := s.createRecoveryPoint(rpCtx, "env-g1", "rp1"); apiErr == nil || apiErr.Failure == nil || apiErr.Failure.Code != "invalid_snapshot" {
+		t.Fatalf("createRecoveryPoint accepted suffix-less ID: %+v", apiErr)
+	}
+	if _, apiErr := s.createRecoveryPoint(rpCtx, "env-g1", "rp-g2"); apiErr == nil || apiErr.Failure == nil || apiErr.Failure.Code != "invalid_snapshot" {
+		t.Fatalf("createRecoveryPoint accepted mismatched generation: %+v", apiErr)
+	}
+}

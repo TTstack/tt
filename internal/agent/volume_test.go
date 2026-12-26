@@ -426,3 +426,29 @@ func TestManagedOptionsRejectUnsupportedEnginesAndDockerDeleteDetaches(t *testin
 		t.Fatalf("expected missing_identity for unfenced InitialStopped, got %v", err)
 	}
 }
+
+func TestSnapshotAndFreezeRequireGenerationSuffix(t *testing.T) {
+	r, _, _ := managedFixture(t)
+	ctx := managedContext("ws-g1", 1)
+	req := requestFixture()
+	req.EnvID = "ws-g1"
+	req.DurableRoot = true
+	req.RootVolumeID = "root-g1"
+	req.InitialStopped = true
+	vm, err := r.CreateVM(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var typed *api.BoundaryError
+	for _, bad := range []string{"snap1", "snap-g0", "snap-g01"} {
+		if _, err := r.SnapshotVolume(ctx, req.RootVolumeID, bad); !errors.As(err, &typed) || typed.Code != "invalid_snapshot" {
+			t.Fatalf("SnapshotVolume accepted %q: %v", bad, err)
+		}
+		if _, err := r.freeze(ctx, vm.ID, bad); !errors.As(err, &typed) || typed.Code != "invalid_snapshot" {
+			t.Fatalf("freeze accepted %q: %v", bad, err)
+		}
+	}
+	if _, err := r.freeze(ctx, vm.ID, "recovery-g2"); !errors.As(err, &typed) || typed.Code != "invalid_snapshot" {
+		t.Fatalf("freeze accepted mismatched generation: %v", err)
+	}
+}

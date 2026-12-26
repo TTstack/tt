@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/TTstack/tt/internal/api"
@@ -54,6 +55,9 @@ func (s *Server) createRecoveryPoint(ctx context.Context, environment, id string
 	envelope, ok := command.FromContext(ctx)
 	if !ok || envelope.Subject != environment || model.ValidateName(id, "recovery point") != nil {
 		return model.RecoveryPoint{}, diskAPIError("terminal", "missing_identity", "recovery requires a matching fenced identity")
+	}
+	if !strings.HasSuffix(id, fmt.Sprintf("-g%d", envelope.Generation)) {
+		return model.RecoveryPoint{}, diskAPIError("terminal", "invalid_snapshot", "recovery point identity must carry its source generation")
 	}
 	operation, failure := s.beginOperation(environment)
 	if failure != nil {
