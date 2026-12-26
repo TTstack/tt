@@ -336,9 +336,12 @@ func (r *Runtime) CreateVM(ctx context.Context, req api.CreateVmReq) (*model.Vm,
 		return nil, diskError("state", "wrong_locality", "VM targets a different host")
 	}
 
-	if req.DurableRoot || req.RootVolumeID != "" || len(req.DataVolumeIDs) > 0 {
+	if req.DurableRoot || req.RootVolumeID != "" || len(req.DataVolumeIDs) > 0 || req.InitialStopped {
 		if _, ok := command.FromContext(ctx); !ok {
 			return nil, diskError("terminal", "missing_identity", "managed disk creation requires command identity")
+		}
+		if req.Engine != model.Qemu && req.Engine != model.Firecracker {
+			return nil, diskError("terminal", "unsupported_engine", "persistent volumes and stopped provisioning require QEMU or Firecracker")
 		}
 	}
 

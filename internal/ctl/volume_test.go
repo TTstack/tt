@@ -349,3 +349,29 @@ func TestApplySnapshotDoesNotDoubleChargeCatalogVolumeAndRefreshesOnDelete(t *te
 		t.Fatalf("host disk not refreshed after delete: got %d err %v", got.Resource.DiskUsed, err)
 	}
 }
+
+func TestManagedEnvironmentRejectsUnsupportedEngineAndManagedRootSSHBeforePlan(t *testing.T) {
+	ctx := command.WithContext(context.Background(), command.Envelope{Subject: "env-g1", Generation: 1, Token: 1, Key: "k", Fingerprint: strings.Repeat("a", 64)})
+	s := newServer(testDB(t), nil)
+	host := managedHost()
+	if err := s.db.PutHost(ctx, &host); err != nil {
+		t.Fatal(err)
+	}
+	size := uint32(128)
+	for _, tc := range []struct {
+		name string
+		spec api.VmSpec
+		code string
+	}{
+		{"docker-initial-stopped", api.VmSpec{Image: "alpine", Engine: model.Docker, InitialStopped: true}, "unsupported_engine"},
+		{"managed-root-ssh", api.VmSpec{Image: "ubuntu", Engine: model.Qemu, Disk: &size, DurableRoot: true, SSHKeys: model.List[string]{"ssh-ed25519 AAAA user@host"}}, "unimplemented"},
+	} {
+		_, apiErr := s.createEnvironment(ctx, api.CreateEnvReq{ID: "env-g1", Owner: "o", VMs: model.List[api.VmSpec]{tc.spec}})
+		if apiErr == nil || apiErr.Failure == nil || apiErr.Failure.Code != tc.code {
+			t.Fatalf("%s: expected %s, got %+v", tc.name, tc.code, apiErr)
+		}
+		if env, err := s.db.GetEnv(ctx, "env-g1"); err != nil || env != nil {
+			t.Fatalf("%s: plan persisted despite rejection: %+v %v", tc.name, env, err)
+		}
+	}
+}

@@ -550,7 +550,7 @@ func TestInitialStoppedEphemeralVMChargesCPUAndMemWhenStarted(t *testing.T) {
 	ctx := context.Background()
 	req := requestFixture()
 	req.InitialStopped = true
-	vm, err := r.CreateVM(ctx, req)
+	vm, err := r.CreateVM(managedContext(req.EnvID, 1), req)
 	if err != nil {
 		t.Fatal(err)
 	}

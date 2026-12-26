@@ -81,6 +81,9 @@ func (r *Runtime) AttachVolume(ctx context.Context, id string, binding model.Vol
 	return r.bindVolume(ctx, vm, v, binding.Role, false)
 }
 func (r *Runtime) bindVolume(ctx context.Context, vm *model.Vm, v *model.Volume, role string, creating bool) error {
+	if vm.Engine != model.Qemu && vm.Engine != model.Firecracker {
+		return diskError("terminal", "unsupported_engine", "volume attachment requires QEMU or Firecracker")
+	}
 	if err := r.archiveGuard(v.ID); err != nil {
 		return err
 	}

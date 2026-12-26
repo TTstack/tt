@@ -33,6 +33,9 @@ func managedRootID(environment string, index int, generation uint64) string {
 // prepareDiskPlacement runs under dbMu. Existing bytes pin every attached disk
 // to one host; neither a stale hint nor a retry can choose a second locality.
 func (s *Server) prepareDiskPlacement(ctx context.Context, spec api.VmSpec) (api.VmSpec, error) {
+	if spec.Engine != model.Qemu && spec.Engine != model.Firecracker {
+		return spec, &api.BoundaryError{Class: "terminal", Code: "unsupported_engine", Message: "persistent volumes and stopped provisioning require QEMU or Firecracker"}
+	}
 	ids := append([]string{}, spec.DataVolumeIDs...)
 	if spec.RootVolumeID != "" {
 		ids = append(ids, spec.RootVolumeID)

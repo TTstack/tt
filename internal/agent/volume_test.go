@@ -386,3 +386,43 @@ func TestCheckpointIdentityDoesNotReleaseAnotherDisk(t *testing.T) {
 		t.Fatal("thaw released another VM disk", other, err)
 	}
 }
+
+func TestManagedOptionsRejectUnsupportedEnginesAndDockerDeleteDetaches(t *testing.T) {
+	r := diskFixture(t)
+	ctx := managedContext("env-g1", 1)
+	data, err := r.CreateVolume(ctx, model.VolumeSpec{ID: "data-g1", Generation: 1, SizeMiB: 1, Retain: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var typed *api.BoundaryError
+	for _, tc := range []api.CreateVmReq{
+		{VmID: "d1", EnvID: "env-g1", Image: "alpine", Engine: model.Docker, CPU: 1, Mem: 128, DataVolumeIDs: model.List[string]{data.ID}},
+		{VmID: "d2", EnvID: "env-g1", Image: "alpine", Engine: model.Docker, CPU: 1, Mem: 128, InitialStopped: true},
+	} {
+		if _, err := r.CreateVM(ctx, tc); !errors.As(err, &typed) || typed.Code != "unsupported_engine" {
+			t.Fatalf("expected unsupported_engine for %+v, got %v", tc, err)
+		}
+	}
+	// Legacy docker VM with a manually attached disk must still detach on DestroyVM.
+	dockerVM := &model.Vm{Backup: model.NewBackupState(), ID: "docker-legacy", EnvID: "env-g1", HostID: r.hostID, Image: "alpine", Engine: model.Docker, CPU: 1, Mem: 128, State: model.VmStopped}
+	if err := saveVM(ctx, r.db.conn, dockerVM); err != nil {
+		t.Fatal(err)
+	}
+	data.AttachedTo = dockerVM.ID
+	data.AttachedEnv = dockerVM.EnvID
+	data.Role = "data"
+	data.State = "attached"
+	if err := r.saveVolume(ctx, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.DestroyVM(ctx, dockerVM.ID); err != nil {
+		t.Fatal(err)
+	}
+	after, err := r.volume(ctx, data.ID)
+	if err != nil || after.State != "ready" || after.AttachedTo != "" {
+		t.Fatalf("docker delete orphaned attached disk: %+v %v", after, err)
+	}
+	if _, err := r.CreateVM(context.Background(), api.CreateVmReq{VmID: "q-stop", EnvID: "env-g1", Image: "alpine", Engine: model.Qemu, CPU: 1, Mem: 128, Disk: 128, InitialStopped: true}); !errors.As(err, &typed) || typed.Code != "missing_identity" {
+		t.Fatalf("expected missing_identity for unfenced InitialStopped, got %v", err)
+	}
+}

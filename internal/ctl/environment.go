@@ -74,6 +74,16 @@ func (s *Server) createEnvironment(ctx context.Context, request api.CreateEnvReq
 		if commandGeneration(ctx) == 0 {
 			return api.EnvDetail{}, diskAPIError("terminal", "missing_identity", "managed environment requires fenced identity")
 		}
+		for _, spec := range request.VMs {
+			if spec.DurableRoot || spec.RootVolumeID != "" || len(spec.DataVolumeIDs) > 0 || spec.InitialStopped {
+				if spec.Engine != model.Qemu && spec.Engine != model.Firecracker {
+					return api.EnvDetail{}, diskAPIError("terminal", "unsupported_engine", "persistent volumes and stopped provisioning require QEMU or Firecracker")
+				}
+				if (spec.DurableRoot || spec.RootVolumeID != "") && spec.SSH != nil {
+					return api.EnvDetail{}, diskAPIError("terminal", "unimplemented", "managed root SSH bootstrap is not enabled")
+				}
+			}
+		}
 		if failure := s.observeRequestedDisks(ctx, request); failure != nil {
 			return api.EnvDetail{}, failure
 		}

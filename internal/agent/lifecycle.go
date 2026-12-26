@@ -353,8 +353,8 @@ func (r *Runtime) DestroyVM(ctx context.Context, id string) error {
 		if !vm.Options.RootManaged {
 			collect(r.store.RemoveImage(ctx, r.clonePath(vm)))
 		}
-		collect(r.detachDeletedVM(ctx, vm))
 	}
+	collect(r.detachDeletedVM(ctx, vm))
 	if len(failures) > 0 {
 		message := strings.Join(failures, "; ")
 		vm.Error = &message
